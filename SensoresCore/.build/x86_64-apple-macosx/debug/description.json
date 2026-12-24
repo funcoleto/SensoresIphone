@@ -1,0 +1,638 @@
+{
+  "builtTestProducts" : [
+    {
+      "binaryPath" : "/Users/brus/Documents/git/SensoresIphone/SensoresCore/.build/x86_64-apple-macosx/debug/SensoresCorePackageTests.xctest/Contents/MacOS/SensoresCorePackageTests",
+      "packagePath" : "/Users/brus/Documents/git/SensoresIphone/SensoresCore",
+      "productName" : "SensoresCorePackageTests"
+    }
+  ],
+  "copyCommands" : {
+
+  },
+  "explicitTargetDependencyImportCheckingMode" : {
+    "none" : {
+
+    }
+  },
+  "generatedSourceTargetSet" : [
+
+  ],
+  "pluginDescriptions" : [
+
+  ],
+  "swiftCommands" : {
+    "C.SensoresCore-x86_64-apple-macosx14.0-debug.module" : {
+      "executable" : "/Applications/Xcode.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/swiftc",
+      "fileList" : "/Users/brus/Documents/git/SensoresIphone/SensoresCore/.build/x86_64-apple-macosx/debug/SensoresCore.build/sources",
+      "importPath" : "/Users/brus/Documents/git/SensoresIphone/SensoresCore/.build/x86_64-apple-macosx/debug/Modules",
+      "inputs" : [
+        {
+          "kind" : "file",
+          "name" : "/Users/brus/Documents/git/SensoresIphone/SensoresCore/Sources/SensoresCore/Commands.swift"
+        },
+        {
+          "kind" : "file",
+          "name" : "/Users/brus/Documents/git/SensoresIphone/SensoresCore/Sources/SensoresCore/DeviceConnection.swift"
+        },
+        {
+          "kind" : "file",
+          "name" : "/Users/brus/Documents/git/SensoresIphone/SensoresCore/Sources/SensoresCore/Models.swift"
+        },
+        {
+          "kind" : "file",
+          "name" : "/Users/brus/Documents/git/SensoresIphone/SensoresCore/Sources/SensoresCore/SensorValue.swift"
+        },
+        {
+          "kind" : "file",
+          "name" : "/Users/brus/Documents/git/SensoresIphone/SensoresCore/Sources/SensoresCore/WifiTransport.swift"
+        },
+        {
+          "kind" : "file",
+          "name" : "/Users/brus/Documents/git/SensoresIphone/SensoresCore/.build/x86_64-apple-macosx/debug/swift-version--58304C5D6DBC2206.txt"
+        },
+        {
+          "kind" : "file",
+          "name" : "/Users/brus/Documents/git/SensoresIphone/SensoresCore/.build/x86_64-apple-macosx/debug/SensoresCore.build/sources"
+        }
+      ],
+      "isLibrary" : true,
+      "moduleName" : "SensoresCore",
+      "moduleOutputPath" : "/Users/brus/Documents/git/SensoresIphone/SensoresCore/.build/x86_64-apple-macosx/debug/Modules/SensoresCore.swiftmodule",
+      "objects" : [
+        "/Users/brus/Documents/git/SensoresIphone/SensoresCore/.build/x86_64-apple-macosx/debug/SensoresCore.build/Commands.swift.o",
+        "/Users/brus/Documents/git/SensoresIphone/SensoresCore/.build/x86_64-apple-macosx/debug/SensoresCore.build/DeviceConnection.swift.o",
+        "/Users/brus/Documents/git/SensoresIphone/SensoresCore/.build/x86_64-apple-macosx/debug/SensoresCore.build/Models.swift.o",
+        "/Users/brus/Documents/git/SensoresIphone/SensoresCore/.build/x86_64-apple-macosx/debug/SensoresCore.build/SensorValue.swift.o",
+        "/Users/brus/Documents/git/SensoresIphone/SensoresCore/.build/x86_64-apple-macosx/debug/SensoresCore.build/WifiTransport.swift.o"
+      ],
+      "otherArguments" : [
+        "-target",
+        "x86_64-apple-macosx13.0",
+        "-enable-batch-mode",
+        "-index-store-path",
+        "/Users/brus/Documents/git/SensoresIphone/SensoresCore/.build/x86_64-apple-macosx/debug/index/store",
+        "-Onone",
+        "-enable-testing",
+        "-j4",
+        "-DSWIFT_PACKAGE",
+        "-DDEBUG",
+        "-module-cache-path",
+        "/Users/brus/Documents/git/SensoresIphone/SensoresCore/.build/x86_64-apple-macosx/debug/ModuleCache",
+        "-parseable-output",
+        "-parse-as-library",
+        "-emit-objc-header",
+        "-emit-objc-header-path",
+        "/Users/brus/Documents/git/SensoresIphone/SensoresCore/.build/x86_64-apple-macosx/debug/SensoresCore.build/SensoresCore-Swift.h",
+        "-swift-version",
+        "5",
+        "-sdk",
+        "/Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX15.2.sdk",
+        "-F",
+        "/Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/Library/Frameworks",
+        "-I",
+        "/Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/usr/lib",
+        "-L",
+        "/Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/usr/lib",
+        "-g",
+        "-Xcc",
+        "-isysroot",
+        "-Xcc",
+        "/Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX15.2.sdk",
+        "-Xcc",
+        "-F",
+        "-Xcc",
+        "/Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/Library/Frameworks",
+        "-Xcc",
+        "-fPIC",
+        "-Xcc",
+        "-g",
+        "-package-name",
+        "sensorescore"
+      ],
+      "outputFileMapPath" : "/Users/brus/Documents/git/SensoresIphone/SensoresCore/.build/x86_64-apple-macosx/debug/SensoresCore.build/output-file-map.json",
+      "outputs" : [
+        {
+          "kind" : "file",
+          "name" : "/Users/brus/Documents/git/SensoresIphone/SensoresCore/.build/x86_64-apple-macosx/debug/SensoresCore.build/Commands.swift.o"
+        },
+        {
+          "kind" : "file",
+          "name" : "/Users/brus/Documents/git/SensoresIphone/SensoresCore/.build/x86_64-apple-macosx/debug/SensoresCore.build/DeviceConnection.swift.o"
+        },
+        {
+          "kind" : "file",
+          "name" : "/Users/brus/Documents/git/SensoresIphone/SensoresCore/.build/x86_64-apple-macosx/debug/SensoresCore.build/Models.swift.o"
+        },
+        {
+          "kind" : "file",
+          "name" : "/Users/brus/Documents/git/SensoresIphone/SensoresCore/.build/x86_64-apple-macosx/debug/SensoresCore.build/SensorValue.swift.o"
+        },
+        {
+          "kind" : "file",
+          "name" : "/Users/brus/Documents/git/SensoresIphone/SensoresCore/.build/x86_64-apple-macosx/debug/SensoresCore.build/WifiTransport.swift.o"
+        },
+        {
+          "kind" : "file",
+          "name" : "/Users/brus/Documents/git/SensoresIphone/SensoresCore/.build/x86_64-apple-macosx/debug/Modules/SensoresCore.swiftmodule"
+        }
+      ],
+      "prepareForIndexing" : false,
+      "sources" : [
+        "/Users/brus/Documents/git/SensoresIphone/SensoresCore/Sources/SensoresCore/Commands.swift",
+        "/Users/brus/Documents/git/SensoresIphone/SensoresCore/Sources/SensoresCore/DeviceConnection.swift",
+        "/Users/brus/Documents/git/SensoresIphone/SensoresCore/Sources/SensoresCore/Models.swift",
+        "/Users/brus/Documents/git/SensoresIphone/SensoresCore/Sources/SensoresCore/SensorValue.swift",
+        "/Users/brus/Documents/git/SensoresIphone/SensoresCore/Sources/SensoresCore/WifiTransport.swift"
+      ],
+      "tempsPath" : "/Users/brus/Documents/git/SensoresIphone/SensoresCore/.build/x86_64-apple-macosx/debug/SensoresCore.build",
+      "wholeModuleOptimization" : false
+    },
+    "C.SensoresCorePackageTests-x86_64-apple-macosx14.0-debug.module" : {
+      "executable" : "/Applications/Xcode.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/swiftc",
+      "fileList" : "/Users/brus/Documents/git/SensoresIphone/SensoresCore/.build/x86_64-apple-macosx/debug/SensoresCorePackageTests.build/sources",
+      "importPath" : "/Users/brus/Documents/git/SensoresIphone/SensoresCore/.build/x86_64-apple-macosx/debug/Modules",
+      "inputs" : [
+        {
+          "kind" : "file",
+          "name" : "/Users/brus/Documents/git/SensoresIphone/SensoresCore/.build/x86_64-apple-macosx/debug/SensoresCorePackageTests.derived/runner.swift"
+        },
+        {
+          "kind" : "file",
+          "name" : "/Users/brus/Documents/git/SensoresIphone/SensoresCore/.build/x86_64-apple-macosx/debug/swift-version--58304C5D6DBC2206.txt"
+        },
+        {
+          "kind" : "file",
+          "name" : "/Users/brus/Documents/git/SensoresIphone/SensoresCore/.build/x86_64-apple-macosx/debug/Modules/SensoresCoreTests.swiftmodule"
+        },
+        {
+          "kind" : "file",
+          "name" : "/Users/brus/Documents/git/SensoresIphone/SensoresCore/.build/x86_64-apple-macosx/debug/SensoresCorePackageTests.build/sources"
+        }
+      ],
+      "isLibrary" : true,
+      "moduleName" : "SensoresCorePackageTests",
+      "moduleOutputPath" : "/Users/brus/Documents/git/SensoresIphone/SensoresCore/.build/x86_64-apple-macosx/debug/Modules/SensoresCorePackageTests.swiftmodule",
+      "objects" : [
+        "/Users/brus/Documents/git/SensoresIphone/SensoresCore/.build/x86_64-apple-macosx/debug/SensoresCorePackageTests.build/runner.swift.o"
+      ],
+      "otherArguments" : [
+        "-target",
+        "x86_64-apple-macosx13.0",
+        "-enable-batch-mode",
+        "-index-store-path",
+        "/Users/brus/Documents/git/SensoresIphone/SensoresCore/.build/x86_64-apple-macosx/debug/index/store",
+        "-Onone",
+        "-enable-testing",
+        "-j4",
+        "-DSWIFT_PACKAGE",
+        "-DDEBUG",
+        "-module-cache-path",
+        "/Users/brus/Documents/git/SensoresIphone/SensoresCore/.build/x86_64-apple-macosx/debug/ModuleCache",
+        "-parseable-output",
+        "-parse-as-library",
+        "-emit-objc-header",
+        "-emit-objc-header-path",
+        "/Users/brus/Documents/git/SensoresIphone/SensoresCore/.build/x86_64-apple-macosx/debug/SensoresCorePackageTests.build/SensoresCorePackageTests-Swift.h",
+        "-sdk",
+        "/Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX15.2.sdk",
+        "-F",
+        "/Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/Library/Frameworks",
+        "-I",
+        "/Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/usr/lib",
+        "-L",
+        "/Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/usr/lib",
+        "-g",
+        "-Xcc",
+        "-isysroot",
+        "-Xcc",
+        "/Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX15.2.sdk",
+        "-Xcc",
+        "-F",
+        "-Xcc",
+        "/Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/Library/Frameworks",
+        "-Xcc",
+        "-fPIC",
+        "-Xcc",
+        "-g",
+        "-package-name",
+        "sensorescore"
+      ],
+      "outputFileMapPath" : "/Users/brus/Documents/git/SensoresIphone/SensoresCore/.build/x86_64-apple-macosx/debug/SensoresCorePackageTests.build/output-file-map.json",
+      "outputs" : [
+        {
+          "kind" : "file",
+          "name" : "/Users/brus/Documents/git/SensoresIphone/SensoresCore/.build/x86_64-apple-macosx/debug/SensoresCorePackageTests.build/runner.swift.o"
+        },
+        {
+          "kind" : "file",
+          "name" : "/Users/brus/Documents/git/SensoresIphone/SensoresCore/.build/x86_64-apple-macosx/debug/Modules/SensoresCorePackageTests.swiftmodule"
+        }
+      ],
+      "prepareForIndexing" : false,
+      "sources" : [
+        "/Users/brus/Documents/git/SensoresIphone/SensoresCore/.build/x86_64-apple-macosx/debug/SensoresCorePackageTests.derived/runner.swift"
+      ],
+      "tempsPath" : "/Users/brus/Documents/git/SensoresIphone/SensoresCore/.build/x86_64-apple-macosx/debug/SensoresCorePackageTests.build",
+      "wholeModuleOptimization" : false
+    },
+    "C.SensoresCoreTests-x86_64-apple-macosx14.0-debug.module" : {
+      "executable" : "/Applications/Xcode.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/swiftc",
+      "fileList" : "/Users/brus/Documents/git/SensoresIphone/SensoresCore/.build/x86_64-apple-macosx/debug/SensoresCoreTests.build/sources",
+      "importPath" : "/Users/brus/Documents/git/SensoresIphone/SensoresCore/.build/x86_64-apple-macosx/debug/Modules",
+      "inputs" : [
+        {
+          "kind" : "file",
+          "name" : "/Users/brus/Documents/git/SensoresIphone/SensoresCore/Tests/SensoresCoreTests/SensoresCoreTests.swift"
+        },
+        {
+          "kind" : "file",
+          "name" : "/Users/brus/Documents/git/SensoresIphone/SensoresCore/.build/x86_64-apple-macosx/debug/swift-version--58304C5D6DBC2206.txt"
+        },
+        {
+          "kind" : "file",
+          "name" : "/Users/brus/Documents/git/SensoresIphone/SensoresCore/.build/x86_64-apple-macosx/debug/Modules/SensoresCore.swiftmodule"
+        },
+        {
+          "kind" : "file",
+          "name" : "/Users/brus/Documents/git/SensoresIphone/SensoresCore/.build/x86_64-apple-macosx/debug/SensoresCoreTests.build/sources"
+        }
+      ],
+      "isLibrary" : true,
+      "moduleName" : "SensoresCoreTests",
+      "moduleOutputPath" : "/Users/brus/Documents/git/SensoresIphone/SensoresCore/.build/x86_64-apple-macosx/debug/Modules/SensoresCoreTests.swiftmodule",
+      "objects" : [
+        "/Users/brus/Documents/git/SensoresIphone/SensoresCore/.build/x86_64-apple-macosx/debug/SensoresCoreTests.build/SensoresCoreTests.swift.o"
+      ],
+      "otherArguments" : [
+        "-target",
+        "x86_64-apple-macosx13.0",
+        "-enable-batch-mode",
+        "-index-store-path",
+        "/Users/brus/Documents/git/SensoresIphone/SensoresCore/.build/x86_64-apple-macosx/debug/index/store",
+        "-Onone",
+        "-enable-testing",
+        "-j4",
+        "-DSWIFT_PACKAGE",
+        "-DDEBUG",
+        "-module-cache-path",
+        "/Users/brus/Documents/git/SensoresIphone/SensoresCore/.build/x86_64-apple-macosx/debug/ModuleCache",
+        "-parseable-output",
+        "-parse-as-library",
+        "-swift-version",
+        "5",
+        "-sdk",
+        "/Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX15.2.sdk",
+        "-F",
+        "/Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/Library/Frameworks",
+        "-I",
+        "/Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/usr/lib",
+        "-L",
+        "/Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/usr/lib",
+        "-g",
+        "-Xcc",
+        "-isysroot",
+        "-Xcc",
+        "/Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX15.2.sdk",
+        "-Xcc",
+        "-F",
+        "-Xcc",
+        "/Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/Library/Frameworks",
+        "-Xcc",
+        "-fPIC",
+        "-Xcc",
+        "-g",
+        "-package-name",
+        "sensorescore"
+      ],
+      "outputFileMapPath" : "/Users/brus/Documents/git/SensoresIphone/SensoresCore/.build/x86_64-apple-macosx/debug/SensoresCoreTests.build/output-file-map.json",
+      "outputs" : [
+        {
+          "kind" : "file",
+          "name" : "/Users/brus/Documents/git/SensoresIphone/SensoresCore/.build/x86_64-apple-macosx/debug/SensoresCoreTests.build/SensoresCoreTests.swift.o"
+        },
+        {
+          "kind" : "file",
+          "name" : "/Users/brus/Documents/git/SensoresIphone/SensoresCore/.build/x86_64-apple-macosx/debug/Modules/SensoresCoreTests.swiftmodule"
+        }
+      ],
+      "prepareForIndexing" : false,
+      "sources" : [
+        "/Users/brus/Documents/git/SensoresIphone/SensoresCore/Tests/SensoresCoreTests/SensoresCoreTests.swift"
+      ],
+      "tempsPath" : "/Users/brus/Documents/git/SensoresIphone/SensoresCore/.build/x86_64-apple-macosx/debug/SensoresCoreTests.build",
+      "wholeModuleOptimization" : false
+    }
+  },
+  "swiftFrontendCommands" : {
+
+  },
+  "swiftTargetScanArgs" : {
+    "SensoresCore" : [
+      "/Applications/Xcode.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/swiftc",
+      "-module-name",
+      "SensoresCore",
+      "-package-name",
+      "sensorescore",
+      "-incremental",
+      "-c",
+      "/Users/brus/Documents/git/SensoresIphone/SensoresCore/Sources/SensoresCore/Commands.swift",
+      "/Users/brus/Documents/git/SensoresIphone/SensoresCore/Sources/SensoresCore/DeviceConnection.swift",
+      "/Users/brus/Documents/git/SensoresIphone/SensoresCore/Sources/SensoresCore/Models.swift",
+      "/Users/brus/Documents/git/SensoresIphone/SensoresCore/Sources/SensoresCore/SensorValue.swift",
+      "/Users/brus/Documents/git/SensoresIphone/SensoresCore/Sources/SensoresCore/WifiTransport.swift",
+      "-I",
+      "/Users/brus/Documents/git/SensoresIphone/SensoresCore/.build/x86_64-apple-macosx/debug/Modules",
+      "-target",
+      "x86_64-apple-macosx13.0",
+      "-enable-batch-mode",
+      "-index-store-path",
+      "/Users/brus/Documents/git/SensoresIphone/SensoresCore/.build/x86_64-apple-macosx/debug/index/store",
+      "-Onone",
+      "-enable-testing",
+      "-j4",
+      "-DSWIFT_PACKAGE",
+      "-DDEBUG",
+      "-module-cache-path",
+      "/Users/brus/Documents/git/SensoresIphone/SensoresCore/.build/x86_64-apple-macosx/debug/ModuleCache",
+      "-parseable-output",
+      "-parse-as-library",
+      "-emit-objc-header",
+      "-emit-objc-header-path",
+      "/Users/brus/Documents/git/SensoresIphone/SensoresCore/.build/x86_64-apple-macosx/debug/SensoresCore.build/SensoresCore-Swift.h",
+      "-swift-version",
+      "5",
+      "-sdk",
+      "/Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX15.2.sdk",
+      "-F",
+      "/Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/Library/Frameworks",
+      "-I",
+      "/Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/usr/lib",
+      "-L",
+      "/Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/usr/lib",
+      "-g",
+      "-Xcc",
+      "-isysroot",
+      "-Xcc",
+      "/Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX15.2.sdk",
+      "-Xcc",
+      "-F",
+      "-Xcc",
+      "/Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/Library/Frameworks",
+      "-Xcc",
+      "-fPIC",
+      "-Xcc",
+      "-g",
+      "-package-name",
+      "sensorescore",
+      "-driver-use-frontend-path",
+      "/Applications/Xcode.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/swiftc"
+    ],
+    "SensoresCorePackageTests" : [
+      "/Applications/Xcode.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/swiftc",
+      "-module-name",
+      "SensoresCorePackageTests",
+      "-package-name",
+      "sensorescore",
+      "-incremental",
+      "-c",
+      "/Users/brus/Documents/git/SensoresIphone/SensoresCore/.build/x86_64-apple-macosx/debug/SensoresCorePackageTests.derived/runner.swift",
+      "-I",
+      "/Users/brus/Documents/git/SensoresIphone/SensoresCore/.build/x86_64-apple-macosx/debug/Modules",
+      "-target",
+      "x86_64-apple-macosx13.0",
+      "-enable-batch-mode",
+      "-index-store-path",
+      "/Users/brus/Documents/git/SensoresIphone/SensoresCore/.build/x86_64-apple-macosx/debug/index/store",
+      "-Onone",
+      "-enable-testing",
+      "-j4",
+      "-DSWIFT_PACKAGE",
+      "-DDEBUG",
+      "-module-cache-path",
+      "/Users/brus/Documents/git/SensoresIphone/SensoresCore/.build/x86_64-apple-macosx/debug/ModuleCache",
+      "-parseable-output",
+      "-parse-as-library",
+      "-emit-objc-header",
+      "-emit-objc-header-path",
+      "/Users/brus/Documents/git/SensoresIphone/SensoresCore/.build/x86_64-apple-macosx/debug/SensoresCorePackageTests.build/SensoresCorePackageTests-Swift.h",
+      "-sdk",
+      "/Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX15.2.sdk",
+      "-F",
+      "/Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/Library/Frameworks",
+      "-I",
+      "/Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/usr/lib",
+      "-L",
+      "/Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/usr/lib",
+      "-g",
+      "-Xcc",
+      "-isysroot",
+      "-Xcc",
+      "/Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX15.2.sdk",
+      "-Xcc",
+      "-F",
+      "-Xcc",
+      "/Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/Library/Frameworks",
+      "-Xcc",
+      "-fPIC",
+      "-Xcc",
+      "-g",
+      "-package-name",
+      "sensorescore",
+      "-driver-use-frontend-path",
+      "/Applications/Xcode.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/swiftc"
+    ],
+    "SensoresCoreTests" : [
+      "/Applications/Xcode.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/swiftc",
+      "-module-name",
+      "SensoresCoreTests",
+      "-package-name",
+      "sensorescore",
+      "-incremental",
+      "-c",
+      "/Users/brus/Documents/git/SensoresIphone/SensoresCore/Tests/SensoresCoreTests/SensoresCoreTests.swift",
+      "-I",
+      "/Users/brus/Documents/git/SensoresIphone/SensoresCore/.build/x86_64-apple-macosx/debug/Modules",
+      "-target",
+      "x86_64-apple-macosx13.0",
+      "-enable-batch-mode",
+      "-index-store-path",
+      "/Users/brus/Documents/git/SensoresIphone/SensoresCore/.build/x86_64-apple-macosx/debug/index/store",
+      "-Onone",
+      "-enable-testing",
+      "-j4",
+      "-DSWIFT_PACKAGE",
+      "-DDEBUG",
+      "-module-cache-path",
+      "/Users/brus/Documents/git/SensoresIphone/SensoresCore/.build/x86_64-apple-macosx/debug/ModuleCache",
+      "-parseable-output",
+      "-parse-as-library",
+      "-swift-version",
+      "5",
+      "-sdk",
+      "/Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX15.2.sdk",
+      "-F",
+      "/Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/Library/Frameworks",
+      "-I",
+      "/Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/usr/lib",
+      "-L",
+      "/Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/usr/lib",
+      "-g",
+      "-Xcc",
+      "-isysroot",
+      "-Xcc",
+      "/Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX15.2.sdk",
+      "-Xcc",
+      "-F",
+      "-Xcc",
+      "/Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/Library/Frameworks",
+      "-Xcc",
+      "-fPIC",
+      "-Xcc",
+      "-g",
+      "-package-name",
+      "sensorescore",
+      "-driver-use-frontend-path",
+      "/Applications/Xcode.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/swiftc"
+    ]
+  },
+  "targetDependencyMap" : {
+    "SensoresCore" : [
+
+    ],
+    "SensoresCorePackageTests" : [
+      "SensoresCoreTests",
+      "SensoresCore"
+    ],
+    "SensoresCoreTests" : [
+      "SensoresCore"
+    ]
+  },
+  "testDiscoveryCommands" : {
+
+  },
+  "testEntryPointCommands" : {
+    "/Users/brus/Documents/git/SensoresIphone/SensoresCore/.build/x86_64-apple-macosx/debug/SensoresCorePackageTests.derived/runner.swift" : {
+      "inputs" : [
+
+      ],
+      "outputs" : [
+        {
+          "kind" : "file",
+          "name" : "/Users/brus/Documents/git/SensoresIphone/SensoresCore/.build/x86_64-apple-macosx/debug/SensoresCorePackageTests.derived/runner.swift"
+        }
+      ]
+    }
+  },
+  "writeCommands" : {
+    "/Users/brus/Documents/git/SensoresIphone/SensoresCore/.build/x86_64-apple-macosx/debug/SensoresCore.build/sources" : {
+      "alwaysOutOfDate" : false,
+      "inputs" : [
+        {
+          "kind" : "virtual",
+          "name" : "<sources-file-list>"
+        },
+        {
+          "kind" : "file",
+          "name" : "/Users/brus/Documents/git/SensoresIphone/SensoresCore/Sources/SensoresCore/Commands.swift"
+        },
+        {
+          "kind" : "file",
+          "name" : "/Users/brus/Documents/git/SensoresIphone/SensoresCore/Sources/SensoresCore/DeviceConnection.swift"
+        },
+        {
+          "kind" : "file",
+          "name" : "/Users/brus/Documents/git/SensoresIphone/SensoresCore/Sources/SensoresCore/Models.swift"
+        },
+        {
+          "kind" : "file",
+          "name" : "/Users/brus/Documents/git/SensoresIphone/SensoresCore/Sources/SensoresCore/SensorValue.swift"
+        },
+        {
+          "kind" : "file",
+          "name" : "/Users/brus/Documents/git/SensoresIphone/SensoresCore/Sources/SensoresCore/WifiTransport.swift"
+        }
+      ],
+      "outputFilePath" : "/Users/brus/Documents/git/SensoresIphone/SensoresCore/.build/x86_64-apple-macosx/debug/SensoresCore.build/sources"
+    },
+    "/Users/brus/Documents/git/SensoresIphone/SensoresCore/.build/x86_64-apple-macosx/debug/SensoresCorePackageTests.build/sources" : {
+      "alwaysOutOfDate" : false,
+      "inputs" : [
+        {
+          "kind" : "virtual",
+          "name" : "<sources-file-list>"
+        },
+        {
+          "kind" : "file",
+          "name" : "/Users/brus/Documents/git/SensoresIphone/SensoresCore/.build/x86_64-apple-macosx/debug/SensoresCorePackageTests.derived/runner.swift"
+        }
+      ],
+      "outputFilePath" : "/Users/brus/Documents/git/SensoresIphone/SensoresCore/.build/x86_64-apple-macosx/debug/SensoresCorePackageTests.build/sources"
+    },
+    "/Users/brus/Documents/git/SensoresIphone/SensoresCore/.build/x86_64-apple-macosx/debug/SensoresCorePackageTests.product/Objects.LinkFileList" : {
+      "alwaysOutOfDate" : false,
+      "inputs" : [
+        {
+          "kind" : "virtual",
+          "name" : "<link-file-list>"
+        },
+        {
+          "kind" : "file",
+          "name" : "/Users/brus/Documents/git/SensoresIphone/SensoresCore/.build/x86_64-apple-macosx/debug/SensoresCore.build/Commands.swift.o"
+        },
+        {
+          "kind" : "file",
+          "name" : "/Users/brus/Documents/git/SensoresIphone/SensoresCore/.build/x86_64-apple-macosx/debug/SensoresCore.build/DeviceConnection.swift.o"
+        },
+        {
+          "kind" : "file",
+          "name" : "/Users/brus/Documents/git/SensoresIphone/SensoresCore/.build/x86_64-apple-macosx/debug/SensoresCore.build/Models.swift.o"
+        },
+        {
+          "kind" : "file",
+          "name" : "/Users/brus/Documents/git/SensoresIphone/SensoresCore/.build/x86_64-apple-macosx/debug/SensoresCore.build/SensorValue.swift.o"
+        },
+        {
+          "kind" : "file",
+          "name" : "/Users/brus/Documents/git/SensoresIphone/SensoresCore/.build/x86_64-apple-macosx/debug/SensoresCore.build/WifiTransport.swift.o"
+        },
+        {
+          "kind" : "file",
+          "name" : "/Users/brus/Documents/git/SensoresIphone/SensoresCore/.build/x86_64-apple-macosx/debug/SensoresCorePackageTests.build/runner.swift.o"
+        },
+        {
+          "kind" : "file",
+          "name" : "/Users/brus/Documents/git/SensoresIphone/SensoresCore/.build/x86_64-apple-macosx/debug/SensoresCoreTests.build/SensoresCoreTests.swift.o"
+        }
+      ],
+      "outputFilePath" : "/Users/brus/Documents/git/SensoresIphone/SensoresCore/.build/x86_64-apple-macosx/debug/SensoresCorePackageTests.product/Objects.LinkFileList"
+    },
+    "/Users/brus/Documents/git/SensoresIphone/SensoresCore/.build/x86_64-apple-macosx/debug/SensoresCoreTests.build/sources" : {
+      "alwaysOutOfDate" : false,
+      "inputs" : [
+        {
+          "kind" : "virtual",
+          "name" : "<sources-file-list>"
+        },
+        {
+          "kind" : "file",
+          "name" : "/Users/brus/Documents/git/SensoresIphone/SensoresCore/Tests/SensoresCoreTests/SensoresCoreTests.swift"
+        }
+      ],
+      "outputFilePath" : "/Users/brus/Documents/git/SensoresIphone/SensoresCore/.build/x86_64-apple-macosx/debug/SensoresCoreTests.build/sources"
+    },
+    "/Users/brus/Documents/git/SensoresIphone/SensoresCore/.build/x86_64-apple-macosx/debug/swift-version--58304C5D6DBC2206.txt" : {
+      "alwaysOutOfDate" : true,
+      "inputs" : [
+        {
+          "kind" : "virtual",
+          "name" : "<swift-get-version>"
+        },
+        {
+          "kind" : "file",
+          "name" : "/Applications/Xcode.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/swiftc"
+        }
+      ],
+      "outputFilePath" : "/Users/brus/Documents/git/SensoresIphone/SensoresCore/.build/x86_64-apple-macosx/debug/swift-version--58304C5D6DBC2206.txt"
+    }
+  }
+}

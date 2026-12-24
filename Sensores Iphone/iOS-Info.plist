@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>NSBonjourServices</key>
+	<array>
+		<string>_sensoresiphone._tcp</string>
+	</array>
+	<key>NSLocalNetworkUsageDescription</key>
+	<string>Se necesita acceso a la red local para conectar el iPhone con tu Mac.</string>
+	<key>NSCameraUsageDescription</key>
+	<string>Se necesita acceso a la cámara para enviar vídeo en directo al Mac.</string>
+	<key>NSMicrophoneUsageDescription</key>
+	<string>Se necesita acceso al micrófono para enviar audio al Mac.</string>
+</dict>
+</plist>

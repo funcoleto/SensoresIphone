@@ -6,6 +6,11 @@
 	objectVersion = 77;
 	objects = {
 
+/* Begin PBXBuildFile section */
+		7A8DEF8330DD200A007A067C /* SensoresCore in Frameworks */ = {isa = PBXBuildFile; productRef = 7A0000013000000100000002 /* SensoresCore */; };
+		7A8DEF8430DD200A007A067C /* SensoresCore in Frameworks */ = {isa = PBXBuildFile; productRef = 7A0000013000000100000002 /* SensoresCore */; };
+/* End PBXBuildFile section */
+
 /* Begin PBXFileReference section */
 		7A8DEF3730DD1429007A067C /* Sensores Iphone.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = "Sensores Iphone.app"; sourceTree = BUILT_PRODUCTS_DIR; };
 		7A8DEF4C30DD1477007A067C /* Sensores Iphone Mac.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = "Sensores Iphone Mac.app"; sourceTree = BUILT_PRODUCTS_DIR; };
@@ -29,6 +34,7 @@
 			isa = PBXFrameworksBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				7A8DEF8330DD200A007A067C /* SensoresCore in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -36,6 +42,7 @@
 			isa = PBXFrameworksBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				7A8DEF8430DD200A007A067C /* SensoresCore in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -80,6 +87,7 @@
 			);
 			name = "Sensores Iphone";
 			packageProductDependencies = (
+				7A0000013000000100000002 /* SensoresCore */,
 			);
 			productName = "Sensores Iphone";
 			productReference = 7A8DEF3730DD1429007A067C /* Sensores Iphone.app */;
@@ -102,6 +110,7 @@
 			);
 			name = "Sensores Iphone Mac";
 			packageProductDependencies = (
+				7A0000013000000100000002 /* SensoresCore */,
 			);
 			productName = "Sensores Iphone Mac";
 			productReference = 7A8DEF4C30DD1477007A067C /* Sensores Iphone Mac.app */;
@@ -134,6 +143,9 @@
 			);
 			mainGroup = 7A8DEF2E30DD1429007A067C;
 			minimizedProjectReferenceProxies = 1;
+			packageReferences = (
+				7A0000013000000100000001 /* XCLocalSwiftPackageReference "SensoresCore" */,
+			);
 			preferredProjectObjectVersion = 77;
 			productRefGroup = 7A8DEF3830DD1429007A067C /* Products */;
 			projectDirPath = "";
@@ -310,6 +322,11 @@
 				DEVELOPMENT_TEAM = 3U64K6S6NA;
 				ENABLE_PREVIEWS = YES;
 				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_FILE = "iOS-Info.plist";
+				INFOPLIST_KEY_NSBonjourServices = _sensoresiphone._tcp;
+				INFOPLIST_KEY_NSLocalNetworkUsageDescription = "Se necesita acceso a la red local para conectar el iPhone con tu Mac.";
+				INFOPLIST_KEY_NSMicrophoneUsageDescription = "Se necesita acceso al micrófono para capturar y enviar audio al Mac.";
+				INFOPLIST_KEY_NSMotionUsageDescription = "Se necesita acceso a los sensores de movimiento para enviar datos de orientación y movimiento al Mac.";
 				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
 				INFOPLIST_KEY_UIApplicationSupportsIndirectInputEvents = YES;
 				INFOPLIST_KEY_UILaunchScreen_Generation = YES;
@@ -339,6 +356,11 @@
 				DEVELOPMENT_TEAM = 3U64K6S6NA;
 				ENABLE_PREVIEWS = YES;
 				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_FILE = "iOS-Info.plist";
+				INFOPLIST_KEY_NSBonjourServices = _sensoresiphone._tcp;
+				INFOPLIST_KEY_NSLocalNetworkUsageDescription = "Se necesita acceso a la red local para conectar el iPhone con tu Mac.";
+				INFOPLIST_KEY_NSMicrophoneUsageDescription = "Se necesita acceso al micrófono para capturar y enviar audio al Mac.";
+				INFOPLIST_KEY_NSMotionUsageDescription = "Se necesita acceso a los sensores de movimiento para enviar datos de orientación y movimiento al Mac.";
 				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
 				INFOPLIST_KEY_UIApplicationSupportsIndirectInputEvents = YES;
 				INFOPLIST_KEY_UILaunchScreen_Generation = YES;
@@ -371,7 +393,9 @@
 				ENABLE_HARDENED_RUNTIME = YES;
 				ENABLE_PREVIEWS = YES;
 				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_FILE = "iOS-Info.plist";
 				INFOPLIST_KEY_NSHumanReadableCopyright = "";
+				INFOPLIST_KEY_NSMicrophoneUsageDescription = "Se necesita acceso al micrófono del Mac para enviar audio al altavoz del iPhone.";
 				LD_RUNPATH_SEARCH_PATHS = (
 					"$(inherited)",
 					"@executable_path/../Frameworks",
@@ -400,7 +424,9 @@
 				ENABLE_HARDENED_RUNTIME = YES;
 				ENABLE_PREVIEWS = YES;
 				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_FILE = "iOS-Info.plist";
 				INFOPLIST_KEY_NSHumanReadableCopyright = "";
+				INFOPLIST_KEY_NSMicrophoneUsageDescription = "Se necesita acceso al micrófono del Mac para enviar audio al altavoz del iPhone.";
 				LD_RUNPATH_SEARCH_PATHS = (
 					"$(inherited)",
 					"@executable_path/../Frameworks",
@@ -446,6 +472,20 @@
 			defaultConfigurationName = Release;
 		};
 /* End XCConfigurationList section */
+
+/* Begin XCLocalSwiftPackageReference section */
+		7A0000013000000100000001 /* XCLocalSwiftPackageReference "SensoresCore" */ = {
+			isa = XCLocalSwiftPackageReference;
+			relativePath = SensoresCore;
+		};
+/* End XCLocalSwiftPackageReference section */
+
+/* Begin XCSwiftPackageProductDependency section */
+		7A0000013000000100000002 /* SensoresCore */ = {
+			isa = XCSwiftPackageProductDependency;
+			productName = SensoresCore;
+		};
+/* End XCSwiftPackageProductDependency section */
 	};
 	rootObject = 7A8DEF2F30DD1429007A067C /* Project object */;
 }

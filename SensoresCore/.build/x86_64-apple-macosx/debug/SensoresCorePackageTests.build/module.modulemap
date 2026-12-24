@@ -1,0 +1,4 @@
+module SensoresCorePackageTests {
+    header "/Users/brus/Documents/git/SensoresIphone/SensoresCore/.build/x86_64-apple-macosx/debug/SensoresCorePackageTests.build/SensoresCorePackageTests-Swift.h"
+    requires objc
+}

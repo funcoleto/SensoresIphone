@@ -1,0 +1,35 @@
+{
+  "": {
+    "swift-dependencies": "/Users/brus/Documents/git/SensoresIphone/SensoresCore/.build/x86_64-apple-macosx/debug/SensoresCore.build/master.swiftdeps"
+  },
+  "/Users/brus/Documents/git/SensoresIphone/SensoresCore/Sources/SensoresCore/Commands.swift": {
+    "dependencies": "/Users/brus/Documents/git/SensoresIphone/SensoresCore/.build/x86_64-apple-macosx/debug/SensoresCore.build/Commands.d",
+    "object": "/Users/brus/Documents/git/SensoresIphone/SensoresCore/.build/x86_64-apple-macosx/debug/SensoresCore.build/Commands.swift.o",
+    "swiftmodule": "/Users/brus/Documents/git/SensoresIphone/SensoresCore/.build/x86_64-apple-macosx/debug/SensoresCore.build/Commands~partial.swiftmodule",
+    "swift-dependencies": "/Users/brus/Documents/git/SensoresIphone/SensoresCore/.build/x86_64-apple-macosx/debug/SensoresCore.build/Commands.swiftdeps"
+  },
+  "/Users/brus/Documents/git/SensoresIphone/SensoresCore/Sources/SensoresCore/DeviceConnection.swift": {
+    "dependencies": "/Users/brus/Documents/git/SensoresIphone/SensoresCore/.build/x86_64-apple-macosx/debug/SensoresCore.build/DeviceConnection.d",
+    "object": "/Users/brus/Documents/git/SensoresIphone/SensoresCore/.build/x86_64-apple-macosx/debug/SensoresCore.build/DeviceConnection.swift.o",
+    "swiftmodule": "/Users/brus/Documents/git/SensoresIphone/SensoresCore/.build/x86_64-apple-macosx/debug/SensoresCore.build/DeviceConnection~partial.swiftmodule",
+    "swift-dependencies": "/Users/brus/Documents/git/SensoresIphone/SensoresCore/.build/x86_64-apple-macosx/debug/SensoresCore.build/DeviceConnection.swiftdeps"
+  },
+  "/Users/brus/Documents/git/SensoresIphone/SensoresCore/Sources/SensoresCore/Models.swift": {
+    "dependencies": "/Users/brus/Documents/git/SensoresIphone/SensoresCore/.build/x86_64-apple-macosx/debug/SensoresCore.build/Models.d",
+    "object": "/Users/brus/Documents/git/SensoresIphone/SensoresCore/.build/x86_64-apple-macosx/debug/SensoresCore.build/Models.swift.o",
+    "swiftmodule": "/Users/brus/Documents/git/SensoresIphone/SensoresCore/.build/x86_64-apple-macosx/debug/SensoresCore.build/Models~partial.swiftmodule",
+    "swift-dependencies": "/Users/brus/Documents/git/SensoresIphone/SensoresCore/.build/x86_64-apple-macosx/debug/SensoresCore.build/Models.swiftdeps"
+  },
+  "/Users/brus/Documents/git/SensoresIphone/SensoresCore/Sources/SensoresCore/SensorValue.swift": {
+    "dependencies": "/Users/brus/Documents/git/SensoresIphone/SensoresCore/.build/x86_64-apple-macosx/debug/SensoresCore.build/SensorValue.d",
+    "object": "/Users/brus/Documents/git/SensoresIphone/SensoresCore/.build/x86_64-apple-macosx/debug/SensoresCore.build/SensorValue.swift.o",
+    "swiftmodule": "/Users/brus/Documents/git/SensoresIphone/SensoresCore/.build/x86_64-apple-macosx/debug/SensoresCore.build/SensorValue~partial.swiftmodule",
+    "swift-dependencies": "/Users/brus/Documents/git/SensoresIphone/SensoresCore/.build/x86_64-apple-macosx/debug/SensoresCore.build/SensorValue.swiftdeps"
+  },
+  "/Users/brus/Documents/git/SensoresIphone/SensoresCore/Sources/SensoresCore/WifiTransport.swift": {
+    "dependencies": "/Users/brus/Documents/git/SensoresIphone/SensoresCore/.build/x86_64-apple-macosx/debug/SensoresCore.build/WifiTransport.d",
+    "object": "/Users/brus/Documents/git/SensoresIphone/SensoresCore/.build/x86_64-apple-macosx/debug/SensoresCore.build/WifiTransport.swift.o",
+    "swiftmodule": "/Users/brus/Documents/git/SensoresIphone/SensoresCore/.build/x86_64-apple-macosx/debug/SensoresCore.build/WifiTransport~partial.swiftmodule",
+    "swift-dependencies": "/Users/brus/Documents/git/SensoresIphone/SensoresCore/.build/x86_64-apple-macosx/debug/SensoresCore.build/WifiTransport.swiftdeps"
+  }
+}

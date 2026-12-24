@@ -1,4 +1,0 @@
-module SensoresCore {
-    header "/Users/brus/Documents/git/SensoresIphone/Senso Iphone/SensoresCore/.build/x86_64-apple-macosx/debug/SensoresCore.build/SensoresCore-Swift.h"
-    requires objc
-}

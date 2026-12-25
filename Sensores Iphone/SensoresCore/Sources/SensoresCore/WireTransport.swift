@@ -398,9 +398,10 @@ public final class MacClientTransport: ObservableObject {
     private var usbmuxTunnel: UsbmuxTunnel?
     private var usbmuxCandidateId: UUID?
     private var inFlightUsbmux = false
-    private let usbmuxReassembler = FrameReassembler()
     private var activeCandidateId: UUID?
     private var pendingPings: [UInt32: (candidateId: UUID, sentAt: Date)] = [:]
+    private var candidateRegisteredAt: [UUID: Date] = [:]
+    private var candidateLastPongAt: [UUID: Date] = [:]
     private var pingCounter: UInt32 = 0
     private var autoEnabled = false
     private var usbRetryWorkItem: DispatchWorkItem?
@@ -621,17 +622,25 @@ public final class MacClientTransport: ObservableObject {
             statusText = "Buscando por USB (túnel usbmuxd)..."
         }
         DispatchQueue.global(qos: .default).async { [weak self] in
-            let tunnel = UsbmuxTunnel.connectUSB(port: port)
+            let result = UsbmuxTunnel.connectUSB(port: port)
             Task { @MainActor [weak self] in
                 guard let self else { return }
                 self.inFlightUsbmux = false
-                guard let tunnel else {
+                switch result {
+                case .success(let tunnel):
+                    self.registerUsbmuxCandidate(tunnel)
+                case .failure(let error):
                     if self.connectionMode.kind == .usb, self.autoEnabled {
-                        self.statusText = "USB: túnel usbmuxd no disponible, reintentando..."
+                        switch error {
+                        case .refused(3):
+                            self.statusText = "USB: el iPhone rechaza el puerto 50505 (app cerrada o en segundo plano; ábrela en primer plano)"
+                        case .noDevice:
+                            self.statusText = "USB: ningún iPhone por USB (usbmuxd), reintentando..."
+                        default:
+                            self.statusText = "USB: túnel usbmuxd no disponible, reintentando..."
+                        }
                     }
-                    return
                 }
-                self.registerUsbmuxCandidate(tunnel)
             }
         }
     }
@@ -641,7 +650,9 @@ public final class MacClientTransport: ObservableObject {
         let id = addCandidate(kind: .usb, sendFrame: { tunnel.send($0) }, disconnect: { tunnel.close() })
         usbmuxCandidateId = id
         usbmuxTunnel = tunnel
-        let reassembler = usbmuxReassembler
+        // Reensamblador nuevo por túnel: un frame parcial del túnel anterior
+        // no debe contaminar el stream del nuevo.
+        let reassembler = FrameReassembler()
         tunnel.onData = { [weak self] data in
             let messages = reassembler.append(data)
             Task { @MainActor [weak self] in
@@ -776,7 +787,21 @@ public final class MacClientTransport: ObservableObject {
         pingTimer = Timer.scheduledTimer(withTimeInterval: 1.0, repeats: true) { [weak self] _ in
             Task { @MainActor [weak self] in
                 guard let self else { return }
-                for id in self.candidates.keys { self.sendPing(to: id) }
+                let now = Date()
+                for id in Array(self.candidates.keys) {
+                    // Candidato que nunca respondió o dejó de responder (>5 s):
+                    // conexión a medio abrir — cerrar y reintentar por otra vía.
+                    let registeredAt = self.candidateRegisteredAt[id] ?? now
+                    let lastPong = self.candidateLastPongAt[id]
+                    let stale = lastPong.map { now.timeIntervalSince($0) > 5 }
+                        ?? (now.timeIntervalSince(registeredAt) > 5)
+                    if stale {
+                        self.candidates[id]?.disconnect()
+                        self.removeCandidate(id)
+                        continue
+                    }
+                    self.sendPing(to: id)
+                }
             }
         }
     }
@@ -798,6 +823,7 @@ public final class MacClientTransport: ObservableObject {
         switch message {
         case .pong(let id):
             guard let pending = pendingPings.removeValue(forKey: id), pending.candidateId == candidateId else { return }
+            candidateLastPongAt[candidateId] = Date()
             let rttMs = Date().timeIntervalSince(pending.sentAt) * 1000
             candidateLatencies[candidate.kind] = rttMs
             activateIfBest(candidateId: candidateId, rttMs: rttMs)
@@ -826,8 +852,12 @@ public final class MacClientTransport: ObservableObject {
             activate(candidateId: candidateId, rttMs: rttMs)
             return
         }
-        guard candidateId != activeCandidateId,
-              let activeId = activeCandidateId,
+        if candidateId == activeCandidateId {
+            // Ya es el activo: actualizar latencia/estado con este pong.
+            activate(candidateId: candidateId, rttMs: rttMs)
+            return
+        }
+        guard let activeId = activeCandidateId,
               let active = candidates[activeId] else { return }
         // BLE es el último recurso: nunca desplaza a un candidato TCP conectado,
         // y cualquier TCP desplaza a BLE en cuanto responde al ping.
@@ -849,40 +879,41 @@ public final class MacClientTransport: ObservableObject {
         guard let candidate = candidates[candidateId] else { return }
         activeCandidateId = candidateId
         activeTransport = candidate.kind
-        latencyMs = rttMs
         isConnected = true
-        statusText = "Conectado por \(candidate.kind.displayName) · \(Int(rttMs.rounded())) ms"
+        if rttMs > 0 {
+            latencyMs = rttMs
+            statusText = "Conectado por \(candidate.kind.displayName) · \(Int(rttMs.rounded())) ms"
+        } else {
+            latencyMs = nil
+            statusText = "Conectado por \(candidate.kind.displayName)"
+        }
     }
 
     private func addCandidate(kind: WireTransportKind, sendFrame: @escaping (Data) -> Void, disconnect: @escaping () -> Void) -> UUID {
         let id = UUID()
         candidates[id] = Candidate(id: id, kind: kind, sendFrame: sendFrame, disconnect: disconnect)
-        if activeCandidateId == nil {
-            // Primer candidato listo: se usa enseguida y el ping confirma/cambia.
-            isConnected = true
-            activeCandidateId = id
-            activeTransport = kind
-            statusText = "Conectado por \(kind.displayName)"
-        } else if activeTransport == .bluetooth, kind != .bluetooth {
-            // Un TCP (WiFi/USB) siempre tiene prioridad sobre BLE.
-            activeCandidateId = id
-            activeTransport = kind
-            latencyMs = candidateLatencies[kind]
-            statusText = "Conectado por \(kind.displayName)"
-        }
+        candidateRegisteredAt[id] = Date()
+        // No anunciarse como conectado todavía: solo el primer pong activa el
+        // candidato (activateIfBest). Un túnel/USB medio abierto no debe
+        // mostrar «Conectado» si el iPhone no responde.
         return id
     }
 
     private func removeCandidate(_ id: UUID) {
         guard let removed = candidates.removeValue(forKey: id) else { return }
         pendingPings = pendingPings.filter { $0.value.candidateId != id }
+        candidateRegisteredAt.removeValue(forKey: id)
+        candidateLastPongAt.removeValue(forKey: id)
         if bleCandidateId == id { bleCandidateId = nil }
+        if usbmuxCandidateId == id { usbmuxCandidateId = nil }
         if activeCandidateId == id {
             activeCandidateId = nil
-            // Elegir el candidato restante de menor latencia conocida.
-            let best = candidates.values.min { a, b in
-                (candidateLatencies[a.kind] ?? .greatestFiniteMagnitude) < (candidateLatencies[b.kind] ?? .greatestFiniteMagnitude)
-            }
+            // Elegir el candidato restante que sí ha respondido, de menor latencia.
+            let best = candidates.values
+                .filter { candidateLastPongAt[$0.id] != nil }
+                .min { a, b in
+                    (candidateLatencies[a.kind] ?? .greatestFiniteMagnitude) < (candidateLatencies[b.kind] ?? .greatestFiniteMagnitude)
+                }
             if let best {
                 activate(candidateId: best.id, rttMs: candidateLatencies[best.kind] ?? 0)
             } else {
@@ -940,6 +971,8 @@ public final class MacClientTransport: ObservableObject {
         inFlightUsbmux = false
         activeCandidateId = nil
         pendingPings.removeAll()
+        candidateRegisteredAt.removeAll()
+        candidateLastPongAt.removeAll()
         wifiAttemptTimes.removeAll()
         knownWiFiEndpoints.removeAll()
         lastWiFiAttemptAt = nil
@@ -1341,11 +1374,15 @@ public final class UsbmuxTunnel: @unchecked Sendable {
             while true {
                 var header = Data(count: 4)
                 guard Self.readExact(fd, into: &header) else { break }
-                let length = header.withUnsafeBytes { $0.load(as: UInt32.self).littleEndian }
+                // El framing de la app es big-endian (no confundir con la
+                // cabecera little-endian del protocolo usbmuxd, ya consumida).
+                let length = header.withUnsafeBytes { $0.load(as: UInt32.self).bigEndian }
                 guard length > 0, length < 10_000_000 else { break }
                 var payload = Data(count: Int(length))
                 guard Self.readExact(fd, into: &payload) else { break }
-                onData?(payload)
+                // Entregar cabecera + payload: el FrameReassembler del
+                // receptor espera el stream con prefijos de longitud.
+                onData?(header + payload)
             }
             close()
         }
@@ -1393,7 +1430,7 @@ public final class UsbmuxTunnel: @unchecked Sendable {
                 return Darwin.recv(fd, base.advanced(by: offset), total - offset, 0)
             }
             if n < 0 {
-                if errno == EINTR { continue }
+                if errno == EINTR || errno == EAGAIN || errno == EWOULDBLOCK { continue }
                 return false
             }
             if n == 0 { return false }
@@ -1465,18 +1502,25 @@ public final class UsbmuxTunnel: @unchecked Sendable {
         return fd
     }
 
+    public enum ConnectError: Error {
+        case noSocket
+        case noDevice
+        case refused(Int)
+        case protocolFailure
+    }
+
     /// Bloqueante: busca el primer dispositivo USB y abre el túnel hacia el
     /// puerto del iPhone. Debe llamarse fuera del hilo principal.
-    public static func connectUSB(port: UInt16) -> UsbmuxTunnel? {
-        guard let listFd = openUsbmuxSocket() else { return nil }
+    public static func connectUSB(port: UInt16) -> Result<UsbmuxTunnel, ConnectError> {
+        guard let listFd = openUsbmuxSocket() else { return .failure(.noSocket) }
         defer { Darwin.close(listFd) }
         guard sendPlist(fd: listFd, dict: [
             "MessageType": "ListDevices",
             "ProgName": "Sensores iPhone Mac",
             "ClientVersionString": "1.0",
-        ], tag: 1) else { return nil }
+        ], tag: 1) else { return .failure(.protocolFailure) }
         guard let response = readPlist(fd: listFd),
-              let devices = response["DeviceList"] as? [[String: Any]] else { return nil }
+              let devices = response["DeviceList"] as? [[String: Any]] else { return .failure(.protocolFailure) }
         var deviceID: Int?
         for device in devices {
             let properties = device["Properties"] as? [String: Any]
@@ -1486,9 +1530,9 @@ public final class UsbmuxTunnel: @unchecked Sendable {
                 break
             }
         }
-        guard let deviceID else { return nil }
+        guard let deviceID else { return .failure(.noDevice) }
 
-        guard let fd = openUsbmuxSocket() else { return nil }
+        guard let fd = openUsbmuxSocket() else { return .failure(.noSocket) }
         guard sendPlist(fd: fd, dict: [
             "MessageType": "Connect",
             "DeviceID": deviceID,
@@ -1497,13 +1541,22 @@ public final class UsbmuxTunnel: @unchecked Sendable {
             "ClientVersionString": "1.0",
         ], tag: 2) else {
             Darwin.close(fd)
-            return nil
+            return .failure(.protocolFailure)
         }
-        guard let result = readPlist(fd: fd),
-              (result["Number"] as? NSNumber)?.intValue == 0 else {
+        guard let result = readPlist(fd: fd) else {
             Darwin.close(fd)
-            return nil
+            return .failure(.protocolFailure)
         }
-        return UsbmuxTunnel(fd: fd)
+        let code = (result["Number"] as? NSNumber)?.intValue ?? -1
+        guard code == 0 else {
+            Darwin.close(fd)
+            return .failure(.refused(code))
+        }
+        // Sin timeouts en el socket del túnel: el de 5 s era para el
+        // handshake y cortaría la conexión en cuanto hubiera idle.
+        var zero = timeval(tv_sec: 0, tv_usec: 0)
+        setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &zero, socklen_t(MemoryLayout<timeval>.size))
+        setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &zero, socklen_t(MemoryLayout<timeval>.size))
+        return .success(UsbmuxTunnel(fd: fd))
     }
 }

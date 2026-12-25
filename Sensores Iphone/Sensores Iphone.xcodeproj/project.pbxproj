@@ -323,6 +323,7 @@
 				ENABLE_PREVIEWS = YES;
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_FILE = "iOS-Info.plist";
+				INFOPLIST_KEY_NSBluetoothAlwaysUsageDescription = "Se usa Bluetooth para conectar el iPhone con el Mac y enviar sensores, audio y cámara con la menor latencia posible.";
 				INFOPLIST_KEY_NSBonjourServices = _sensoresiphone._tcp;
 				INFOPLIST_KEY_NSLocalNetworkUsageDescription = "Se necesita acceso a la red local para conectar el iPhone con tu Mac.";
 				INFOPLIST_KEY_NSMicrophoneUsageDescription = "Se necesita acceso al micrófono para capturar y enviar audio al Mac.";
@@ -357,6 +358,7 @@
 				ENABLE_PREVIEWS = YES;
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_FILE = "iOS-Info.plist";
+				INFOPLIST_KEY_NSBluetoothAlwaysUsageDescription = "Se usa Bluetooth para conectar el iPhone con el Mac y enviar sensores, audio y cámara con la menor latencia posible.";
 				INFOPLIST_KEY_NSBonjourServices = _sensoresiphone._tcp;
 				INFOPLIST_KEY_NSLocalNetworkUsageDescription = "Se necesita acceso a la red local para conectar el iPhone con tu Mac.";
 				INFOPLIST_KEY_NSMicrophoneUsageDescription = "Se necesita acceso al micrófono para capturar y enviar audio al Mac.";
@@ -395,6 +397,7 @@
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_FILE = "iOS-Info.plist";
 				INFOPLIST_KEY_LSUIElement = YES;
+				INFOPLIST_KEY_NSBluetoothAlwaysUsageDescription = "Se usa Bluetooth para conectar el iPhone con el Mac y enviar sensores, audio y cámara con la menor latencia posible.";
 				INFOPLIST_KEY_NSHumanReadableCopyright = "";
 				INFOPLIST_KEY_NSMicrophoneUsageDescription = "Se necesita acceso al micrófono del Mac para enviar audio al altavoz del iPhone.";
 				LD_RUNPATH_SEARCH_PATHS = (
@@ -427,6 +430,7 @@
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_FILE = "iOS-Info.plist";
 				INFOPLIST_KEY_LSUIElement = YES;
+				INFOPLIST_KEY_NSBluetoothAlwaysUsageDescription = "Se usa Bluetooth para conectar el iPhone con el Mac y enviar sensores, audio y cámara con la menor latencia posible.";
 				INFOPLIST_KEY_NSHumanReadableCopyright = "";
 				INFOPLIST_KEY_NSMicrophoneUsageDescription = "Se necesita acceso al micrófono del Mac para enviar audio al altavoz del iPhone.";
 				LD_RUNPATH_SEARCH_PATHS = (

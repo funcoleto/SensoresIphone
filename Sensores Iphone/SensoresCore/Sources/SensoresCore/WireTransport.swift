@@ -1,6 +1,7 @@
 import Foundation
 import Network
 import Combine
+import CoreBluetooth
 
 public struct CameraLensInfo: Codable, Hashable, Sendable {
     public let id: String
@@ -25,9 +26,42 @@ public enum WireMessage: Codable, @unchecked Sendable {
     case setZoom(Double)
     case capturedPhoto(Data)
     case keyPress(keyCode: UInt16, modifiers: [String])
+    /// Sonda de latencia: el receptor responde `pong` con el mismo id por el mismo transporte.
+    case ping(id: UInt32)
+    case pong(id: UInt32)
 }
 
-private enum WireFraming {
+/// Transporte por el que puede llegar el iPhone. El Mac mide la latencia de
+/// cada candidato con ping/pong y usa automáticamente el de menor latencia.
+public enum WireTransportKind: String, CaseIterable, Sendable {
+    case wifi = "WiFi"
+    case usb = "USB"
+    case bluetooth = "Bluetooth"
+    public var displayName: String { rawValue }
+}
+
+/// Modo de conexión elegido por el usuario en el Mac: automático (los tres
+/// transportes, gana el de menor latencia) o forzado a uno solo.
+public enum WireConnectionMode: String, CaseIterable, Identifiable, Sendable {
+    case automatic = "Automático"
+    case wifi = "Solo WiFi"
+    case usb = "Solo USB"
+    case bluetooth = "Solo Bluetooth"
+
+    public var id: String { rawValue }
+
+    /// Transporte permitido en este modo (`nil` = los tres en automático).
+    public var kind: WireTransportKind? {
+        switch self {
+        case .automatic: return nil
+        case .wifi: return .wifi
+        case .usb: return .usb
+        case .bluetooth: return .bluetooth
+        }
+    }
+}
+
+enum WireFraming {
     static let serviceType = "_sensoresiphone._tcp"
 
     static func encode(_ message: WireMessage) -> Data? {
@@ -76,18 +110,26 @@ private enum WireFraming {
 @MainActor
 public final class PhoneServerTransport: ObservableObject {
     @Published public private(set) var isConnected = false
-    @Published public private(set) var statusText = "Iniciando servidor WiFi..."
+    @Published public private(set) var statusText = "Iniciando servidor..."
     @Published public private(set) var localIPAddress = ""
+    @Published public private(set) var connectedTransportsText = "TCP"
     public var onMessage: ((WireMessage) -> Void)?
 
     private var listener: NWListener?
-    private var activeConnection: NWConnection?
+    // Varias conexiones TCP a la vez (WiFi y USB/hotspot): el Mac prueba
+    // candidatos en paralelo y se queda con el de menor latencia; solo
+    // procesa los mensajes del transporte activo.
+    private var connections: [UUID: NWConnection] = [:]
+    private var blePeripheral: PhoneBlePeripheral?
+    private var wifiPathMonitor: NWPathMonitor?
+    private let bleReassembler = FrameReassembler()
     private let queue = DispatchQueue(label: "com.sensoresiphone.server")
 
     public init() {}
 
     public func start() {
-        guard listener == nil else { return }
+        startWifiPathMonitor()
+        if listener == nil {
         localIPAddress = Self.getWiFiAddress() ?? "Sin IP WiFi"
         do {
             let params = NWParameters.tcp
@@ -100,7 +142,8 @@ public final class PhoneServerTransport: ObservableObject {
                     guard let self else { return }
                     switch state {
                     case .ready:
-                        self.statusText = "Esperando al Mac (WiFi)"
+                        self.localIPAddress = Self.getWiFiAddress() ?? self.localIPAddress
+                        self.statusText = "Esperando al Mac (WiFi/USB/BLE)"
                     case .failed(let err):
                         self.statusText = "Error: \(err.localizedDescription)"
                     default:
@@ -120,23 +163,50 @@ public final class PhoneServerTransport: ObservableObject {
         } catch {
             statusText = "No se pudo iniciar: \(error.localizedDescription)"
         }
+        }
+        startBleIfNeeded()
+    }
+
+    private func startBleIfNeeded() {
+        guard blePeripheral == nil else { return }
+        let ble = PhoneBlePeripheral()
+        let reassembler = bleReassembler
+        ble.onChunkReceived = { [weak self] data in
+            let messages = reassembler.append(data)
+            for msg in messages {
+                Task { @MainActor [weak self] in
+                    guard let self else { return }
+                    if case .ping(let id) = msg {
+                        self.sendBle(.pong(id: id))
+                    } else {
+                        self.onMessage?(msg)
+                    }
+                }
+            }
+        }
+        ble.onSubscriptionChange = { [weak self] _ in
+            Task { @MainActor [weak self] in self?.refreshConnectedState() }
+        }
+        blePeripheral = ble
+        ble.start()
     }
 
     private func accept(_ connection: NWConnection) {
-        activeConnection?.cancel()
-        activeConnection = connection
+        let id = UUID()
+        connections[id] = connection
 
         connection.stateUpdateHandler = { [weak self] state in
             Task { @MainActor [weak self] in
                 guard let self else { return }
                 switch state {
                 case .ready:
-                    self.isConnected = true
+                    self.refreshConnectedState()
                     self.statusText = "Conectado al Mac"
-                    self.startReceiving(on: connection)
+                    self.startReceiving(on: connection, id: id)
                 case .failed, .cancelled:
-                    self.isConnected = false
-                    self.statusText = "Esperando al Mac (WiFi)"
+                    self.connections.removeValue(forKey: id)
+                    self.refreshConnectedState()
+                    if !self.isConnected { self.statusText = "Esperando al Mac (WiFi/USB/BLE)" }
                 default:
                     break
                 }
@@ -145,42 +215,150 @@ public final class PhoneServerTransport: ObservableObject {
         connection.start(queue: queue)
     }
 
-    private func startReceiving(on connection: NWConnection) {
+    private func startReceiving(on connection: NWConnection, id: UUID) {
         WireFraming.receiveNextFrame(on: connection, handler: { [weak self] msg in
             Task { @MainActor [weak self] in
-                self?.onMessage?(msg)
+                guard let self else { return }
+                if case .ping(let pingId) = msg {
+                    // Responder por la misma conexión que preguntó.
+                    if let frame = WireFraming.encode(.pong(id: pingId)) {
+                        connection.send(content: frame, completion: .contentProcessed { _ in })
+                    }
+                } else {
+                    self.onMessage?(msg)
+                }
             }
         }, onError: { [weak self] in
             Task { @MainActor [weak self] in
-                self?.isConnected = false
-                self?.statusText = "Esperando al Mac (WiFi)"
+                self?.connections.removeValue(forKey: id)
+                self?.refreshConnectedState()
             }
         })
     }
 
-    public func send(_ message: WireMessage) {
-        guard isConnected, let conn = activeConnection, let frame = WireFraming.encode(message) else { return }
-        conn.send(content: frame, completion: .contentProcessed { _ in })
+    private func refreshConnectedState() {
+        let ble = blePeripheral?.isSubscribed == true
+        isConnected = !connections.isEmpty || ble
+        var parts: [String] = []
+        if !connections.isEmpty { parts.append("WiFi/USB") }
+        if ble { parts.append("Bluetooth") }
+        connectedTransportsText = parts.isEmpty ? "TCP" : parts.joined(separator: " + ")
     }
 
-    private static func getWiFiAddress() -> String? {
-        var address: String?
-        var ifaddr: UnsafeMutablePointer<ifaddrs>?
-        guard getifaddrs(&ifaddr) == 0, let firstAddr = ifaddr else { return nil }
-        defer { freeifaddrs(ifaddr) }
-        for ptr in sequence(first: firstAddr, next: { $0.pointee.ifa_next }) {
-            let interface = ptr.pointee
-            let addrFamily = interface.ifa_addr.pointee.sa_family
-            if addrFamily == UInt8(AF_INET) {
-                let name = String(cString: interface.ifa_name)
-                if name == "en0" {
-                    var hostname = [CChar](repeating: 0, count: Int(NI_MAXHOST))
-                    getnameinfo(interface.ifa_addr, socklen_t(interface.ifa_addr.pointee.sa_len), &hostname, socklen_t(hostname.count), nil, socklen_t(0), NI_NUMERICHOST)
-                    address = String(cString: hostname)
+    private var pendingMouseDX = 0.0
+    private var pendingMouseDY = 0.0
+    private var mouseFlushWorkItem: DispatchWorkItem?
+
+    public func send(_ message: WireMessage) {
+        // El trackpad genera mouseMove a la frecuencia del gesto (60-120 Hz):
+        // acumular y emitir como mucho cada ~16 ms para no saturar ningún
+        // transporte (en especial BLE, pensado para mensajes pequeños).
+        if case .mouseMove(let dx, let dy) = message {
+            pendingMouseDX += dx
+            pendingMouseDY += dy
+            if mouseFlushWorkItem == nil {
+                let work = DispatchWorkItem { [weak self] in
+                    Task { @MainActor [weak self] in
+                        guard let self else { return }
+                        self.mouseFlushWorkItem = nil
+                        let dx = self.pendingMouseDX
+                        let dy = self.pendingMouseDY
+                        self.pendingMouseDX = 0
+                        self.pendingMouseDY = 0
+                        if dx != 0 || dy != 0 {
+                            self.sendImmediate(.mouseMove(dx: dx, dy: dy))
+                        }
+                    }
+                }
+                mouseFlushWorkItem = work
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.016, execute: work)
+            }
+            return
+        }
+        flushPendingMouse()
+        sendImmediate(message)
+    }
+
+    private func flushPendingMouse() {
+        mouseFlushWorkItem?.cancel()
+        mouseFlushWorkItem = nil
+        let dx = pendingMouseDX
+        let dy = pendingMouseDY
+        pendingMouseDX = 0
+        pendingMouseDY = 0
+        if dx != 0 || dy != 0 {
+            sendImmediate(.mouseMove(dx: dx, dy: dy))
+        }
+    }
+
+    private func sendImmediate(_ message: WireMessage) {
+        guard let frame = WireFraming.encode(message) else { return }
+        for conn in connections.values {
+            conn.send(content: frame, completion: .contentProcessed { _ in })
+        }
+        // Por BLE solo mensajes pequeños si ya hay TCP: la cámara/audio por
+        // BLE fragmentarían en miles de chunks y saturarían el enlace.
+        let isLargePayload: Bool
+        switch message {
+        case .cameraFrame, .capturedPhoto, .audioData:
+            isLargePayload = true
+        default:
+            isLargePayload = false
+        }
+        if !isLargePayload || connections.isEmpty {
+            sendBle(message, frame: frame)
+        }
+    }
+
+    private func sendBle(_ message: WireMessage) {
+        guard let frame = WireFraming.encode(message) else { return }
+        blePeripheral?.sendData(frame)
+    }
+
+    private func sendBle(_ message: WireMessage, frame: Data) {
+        blePeripheral?.sendData(frame)
+    }
+
+    private func startWifiPathMonitor() {
+        guard wifiPathMonitor == nil else { return }
+        let monitor = NWPathMonitor(requiredInterfaceType: .wifi)
+        monitor.pathUpdateHandler = { [weak self] path in
+            guard path.status == .satisfied else { return }
+            Task { @MainActor [weak self] in
+                guard let self else { return }
+                // La IP se lee al arrancar puede no existir aún (WiFi/DHCP
+                // tardío): refrescar cuando la interfaz WiFi esté disponible.
+                if let address = Self.getWiFiAddress() {
+                    self.localIPAddress = address
                 }
             }
         }
-        return address
+        monitor.start(queue: queue)
+        wifiPathMonitor = monitor
+    }
+
+    private static func getWiFiAddress() -> String? {
+        var ifaddr: UnsafeMutablePointer<ifaddrs>?
+        guard getifaddrs(&ifaddr) == 0, let firstAddr = ifaddr else { return nil }
+        defer { freeifaddrs(ifaddr) }
+        var en0Address: String?
+        var fallbackAddress: String?
+        for ptr in sequence(first: firstAddr, next: { $0.pointee.ifa_next }) {
+            let interface = ptr.pointee
+            guard interface.ifa_addr.pointee.sa_family == UInt8(AF_INET) else { continue }
+            let name = String(cString: interface.ifa_name)
+            guard name != "lo0" else { continue }
+            var hostname = [CChar](repeating: 0, count: Int(NI_MAXHOST))
+            getnameinfo(interface.ifa_addr, socklen_t(interface.ifa_addr.pointee.sa_len), &hostname, socklen_t(hostname.count), nil, socklen_t(0), NI_NUMERICHOST)
+            let address = String(cString: hostname)
+            guard !address.hasPrefix("127.") else { continue }
+            if name == "en0" {
+                en0Address = address
+            } else if fallbackAddress == nil {
+                fallbackAddress = address
+            }
+        }
+        return en0Address ?? fallbackAddress
     }
 }
 
@@ -189,27 +367,158 @@ public final class MacClientTransport: ObservableObject {
     @Published public private(set) var isConnected = false
     @Published public private(set) var statusText = "Buscando iPhone..."
     @Published public private(set) var discoveredCount = 0
+    /// Transporte activo (el de menor latencia medida) y su latencia en ms.
+    @Published public private(set) var activeTransport: WireTransportKind?
+    @Published public private(set) var latencyMs: Double?
+    /// Última latencia medida por candidato, para mostrar/comparar.
+    @Published public private(set) var candidateLatencies: [WireTransportKind: Double] = [:]
+    /// Modo de conexión actual (automático o forzado a un transporte).
+    @Published public private(set) var connectionMode: WireConnectionMode = .automatic
     public var onMessage: ((WireMessage) -> Void)?
 
+    private struct Candidate {
+        let id: UUID
+        let kind: WireTransportKind
+        var sendFrame: (Data) -> Void
+        var disconnect: () -> Void
+    }
+
     private var browser: NWBrowser?
-    private var connection: NWConnection?
+    private var candidates: [UUID: Candidate] = [:]
+    private var tcpConnections: [UUID: NWConnection] = [:]
+    private var wifiAttemptTimes: [String: Date] = [:]
+    private var knownWiFiEndpoints: [String: NWEndpoint] = [:]
+    private var lastWiFiAttemptAt: Date?
+    private var bleCentral: MacBleCentral?
+    private var bleCandidateId: UUID?
+    private let bleReassembler = FrameReassembler()
+    private var activeCandidateId: UUID?
+    private var pendingPings: [UInt32: (candidateId: UUID, sentAt: Date)] = [:]
+    private var pingCounter: UInt32 = 0
+    private var autoEnabled = false
+    private var usbRetryWorkItem: DispatchWorkItem?
+    private var pingTimer: Timer?
+    private var retryTimer: Timer?
+    private var inFlightTCP: [String: UUID] = [:]
+    private var tcpAttemptTimeouts: [String: DispatchWorkItem] = [:]
     private let queue = DispatchQueue(label: "com.sensoresiphone.client")
 
     public init() {}
 
+    // MARK: Arranque automático (WiFi + USB + Bluetooth en paralelo)
+
     public func startBrowsing() {
+        startAutoConnect()
+    }
+
+    private func allows(_ kind: WireTransportKind) -> Bool {
+        connectionMode.kind == nil || connectionMode.kind == kind
+    }
+
+    public func startAutoConnect() {
+        autoEnabled = true
+        startPingTimerIfNeeded()
+        startRetryTimerIfNeeded()
+        if allows(.wifi) { startBonjour() }
+        if allows(.usb) { connectUSB() }
+        if allows(.bluetooth) { startBle() }
+        if candidates.isEmpty && activeCandidateId == nil {
+            if let kind = connectionMode.kind {
+                statusText = "Buscando iPhone (\(kind.displayName))..."
+            } else {
+                statusText = "Buscando iPhone (WiFi/USB/Bluetooth)..."
+            }
+        }
+    }
+
+    /// Fuerza el modo de conexión: para cualquier candidato actual y arranca
+    /// solo el transporte elegido (o los tres en automático), incluido el
+    /// reintento continuo si estaba activado. Con `startImmediately: false`
+    /// solo fija el modo sin conectar (p. ej. al arrancar con el auto-off).
+    public func setConnectionMode(_ mode: WireConnectionMode, startImmediately: Bool = true) {
+        connectionMode = mode
         stop()
-        statusText = "Buscando iPhone en WiFi..."
+        if startImmediately {
+            startAutoConnect()
+        }
+    }
+
+    /// Interruptor de "intentar conectar siempre": si es false se para todo
+    /// (navegador, escaneo BLE, reintentos) hasta volver a activarlo.
+    public func setAutoConnect(_ enabled: Bool) {
+        if enabled {
+            startAutoConnect()
+        } else {
+            stop()
+        }
+    }
+
+    private func startRetryTimerIfNeeded() {
+        guard retryTimer == nil else { return }
+        retryTimer = Timer.scheduledTimer(withTimeInterval: 5.0, repeats: true) { [weak self] _ in
+            Task { @MainActor [weak self] in
+                guard let self, self.autoEnabled else { return }
+                // Reintentos continuos por las vías permitidas en el modo actual.
+                if self.allows(.usb), !self.candidates.values.contains(where: { $0.kind == .usb }) {
+                    self.connectUSB()
+                }
+                if self.allows(.wifi), !self.candidates.values.contains(where: { $0.kind == .wifi }) {
+                    // Reintentar endpoints ya descubiertos con cadencia (15 s),
+                    // sin recrear el navegador: recrearlo disparaba ráfagas de
+                    // conexiones contra el listener del iPhone.
+                    let now = Date()
+                    for (key, endpoint) in self.knownWiFiEndpoints {
+                        if let last = self.wifiAttemptTimes[key], now.timeIntervalSince(last) < 15 { continue }
+                        self.connectTCP(to: endpoint, kind: .wifi)
+                    }
+                }
+                if self.allows(.bluetooth), self.bleCandidateId == nil {
+                    self.startBle()
+                }
+            }
+        }
+    }
+
+    private func endpointKey(_ endpoint: NWEndpoint) -> String {
+        if case .hostPort(let host, _) = endpoint {
+            // Sin scope/interfaz: fe80::x%en0 y fe80::x%awdl0 son el mismo destino.
+            return String(describing: host).split(separator: "%").first.map(String.init) ?? "\(endpoint)"
+        }
+        return "\(endpoint)"
+    }
+
+    private func isIPv4Endpoint(_ endpoint: NWEndpoint) -> Bool {
+        if case .hostPort(let host, _) = endpoint {
+            let text = String(describing: host)
+            return text.contains(".") && !text.contains(":")
+        }
+        return false
+    }
+
+    private func startBonjour() {
+        browser?.cancel()
         let params = NWParameters.tcp
         params.includePeerToPeer = true
         let browser = NWBrowser(for: .bonjour(type: WireFraming.serviceType, domain: nil), using: params)
+        self.browser = browser
 
         browser.browseResultsChangedHandler = { [weak self] results, _ in
             Task { @MainActor [weak self] in
                 guard let self else { return }
                 self.discoveredCount = results.count
-                if !self.isConnected, let first = results.first {
-                    self.connect(to: first.endpoint)
+                // Primero endpoints IPv4 (infraestructura); los IPv6/AWDL
+                // quedan guardados como respaldo si el IPv4 sigue fallando.
+                let sorted = results.sorted { a, b in
+                    self.isIPv4Endpoint(a.endpoint) && !self.isIPv4Endpoint(b.endpoint)
+                }
+                for result in sorted {
+                    let endpoint = result.endpoint
+                    let key = self.endpointKey(endpoint)
+                    self.knownWiFiEndpoints[key] = endpoint
+                    if let last = self.wifiAttemptTimes[key], Date().timeIntervalSince(last) < 15 {
+                        continue
+                    }
+                    self.connectTCP(to: endpoint, kind: .wifi)
                 }
             }
         }
@@ -223,38 +532,166 @@ public final class MacClientTransport: ObservableObject {
         }
 
         browser.start(queue: queue)
-        self.browser = browser
+    }
+
+    private func startBle() {
+        guard allows(.bluetooth) else { return }
+        guard bleCentral == nil else {
+            bleCentral?.startScanning()
+            return
+        }
+        let ble = MacBleCentral()
+        ble.onReady = { [weak self] in
+            Task { @MainActor [weak self] in self?.registerBleCandidate() }
+        }
+        let reassembler = bleReassembler
+        ble.onChunkReceived = { [weak self] data in
+            let messages = reassembler.append(data)
+            Task { @MainActor [weak self] in
+                guard let self, let candidateId = self.bleCandidateId else { return }
+                for msg in messages { self.handleMessage(msg, from: candidateId) }
+            }
+        }
+        ble.onDisconnected = { [weak self] in
+            Task { @MainActor [weak self] in
+                guard let self, let id = self.bleCandidateId else { return }
+                self.removeCandidate(id)
+            }
+        }
+        bleCentral = ble
+        ble.startScanning()
+    }
+
+    private func registerBleCandidate() {
+        guard allows(.bluetooth), let ble = bleCentral, ble.isReady, bleCandidateId == nil else { return }
+        let central = ble
+        let id = addCandidate(kind: .bluetooth, sendFrame: { central.sendData($0) }, disconnect: { central.stop() })
+        bleCandidateId = id
+        sendPing(to: id)
+    }
+
+    // MARK: Candidatos TCP (WiFi/Bonjour, IP manual y USB)
+
+    /// Interfaz de tethering USB del iPhone en este Mac, si existe: una
+    /// interfaz (no loopback/WiFi) con IP en la subred 172.20.10.x que asigna
+    /// Compartir Internet. Sin ella, conectar a 172.20.10.1 saldría por la
+    /// ruta por defecto (router WiFi) y nunca llegaría al teléfono.
+    private func usbTetherInterface() -> (name: String, address: String)? {
+        var ifaddr: UnsafeMutablePointer<ifaddrs>?
+        guard getifaddrs(&ifaddr) == 0, let firstAddr = ifaddr else { return nil }
+        defer { freeifaddrs(ifaddr) }
+        for ptr in sequence(first: firstAddr, next: { $0.pointee.ifa_next }) {
+            let interface = ptr.pointee
+            guard interface.ifa_addr.pointee.sa_family == UInt8(AF_INET) else { continue }
+            let name = String(cString: interface.ifa_name)
+            guard name != "lo0" else { continue }
+            var hostname = [CChar](repeating: 0, count: Int(NI_MAXHOST))
+            getnameinfo(interface.ifa_addr, socklen_t(interface.ifa_addr.pointee.sa_len), &hostname, socklen_t(hostname.count), nil, socklen_t(0), NI_NUMERICHOST)
+            let address = String(cString: hostname)
+            if address.hasPrefix("172.20.10.") {
+                return (name: name, address: address)
+            }
+        }
+        return nil
     }
 
     public func connectUSB(port: UInt16 = 50505) {
-        connectManual(host: "172.20.10.1", port: port)
-        statusText = "Conectando por USB (172.20.10.1)..."
+        guard allows(.usb) else { return }
+        if usbTetherInterface() != nil {
+            connectTCP(host: "172.20.10.1", port: port, kind: .usb)
+        } else if connectionMode.kind == .usb {
+            statusText = "USB: activa Compartir Internet por USB en el iPhone (sin interfaz 172.20.10.x)"
+        }
+        scheduleUsbRetry(port: port)
     }
 
     public func connectManual(host: String, port: UInt16 = 50505) {
-        stop()
-        let trimmed = host.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty, let nwPort = NWEndpoint.Port(rawValue: port) else { return }
-        connect(to: .hostPort(host: NWEndpoint.Host(trimmed), port: nwPort))
+        autoEnabled = true
+        startPingTimerIfNeeded()
+        connectTCP(host: host, port: port, kind: .wifi)
     }
 
-    private func connect(to endpoint: NWEndpoint) {
-        connection?.cancel()
-        statusText = "Conectando al iPhone..."
-        let conn = NWConnection(to: endpoint, using: .tcp)
-        self.connection = conn
+    private func connectTCP(host: String, port: UInt16, kind: WireTransportKind) {
+        let trimmed = host.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty, let nwPort = NWEndpoint.Port(rawValue: port) else { return }
+        connectTCP(to: .hostPort(host: NWEndpoint.Host(trimmed), port: nwPort), kind: kind)
+    }
+
+    private func connectTCP(to endpoint: NWEndpoint, kind: WireTransportKind) {
+        guard allows(kind) else { return }
+        let key = "\(kind)|\(endpoint)"
+        if kind == .wifi {
+            // Como máximo un intento WiFi cada 3 s y uno por endpoint cada
+            // 15 s: evita inundar el listener del iPhone (cientos de flujos
+            // fallidos en las trazas) cuando Bonjour anuncia varios endpoints.
+            let now = Date()
+            if let lastWiFiAttemptAt, now.timeIntervalSince(lastWiFiAttemptAt) < 3 { return }
+            let endpointKey = self.endpointKey(endpoint)
+            if let last = wifiAttemptTimes[endpointKey], now.timeIntervalSince(last) < 15 { return }
+            lastWiFiAttemptAt = now
+            wifiAttemptTimes[endpointKey] = now
+        }
+        guard inFlightTCP[key] == nil,
+              !tcpConnections.values.contains(where: { "\($0.endpoint)" == "\(endpoint)" }) else { return }
+        let token = UUID()
+        inFlightTCP[key] = token
+        if kind == .usb || (connectionMode.kind == .usb) {
+            statusText = "Buscando por USB (172.20.10.1)..."
+        }
+        let params = NWParameters.tcp
+        if kind == .usb {
+            // Forzar salida por la interfaz cableada (tethering USB), no por
+            // la ruta por defecto: si no hay interfaz cableada válida, la
+            // conexión espera y caduca con el timeout del intento.
+            params.requiredInterfaceType = .wiredEthernet
+        }
+        let conn = NWConnection(to: endpoint, using: params)
+        var candidateId: UUID?
+
+        // Timeout por intento: sin esto, un NWConnection en .waiting (p. ej.
+        // sin ruta USB) bloquea para siempre los reintentos (inFlightTCP).
+        let timeout = DispatchWorkItem { [weak self] in
+            Task { @MainActor [weak self] in
+                guard let self, self.inFlightTCP[key] == token else { return }
+                conn.cancel()
+            }
+        }
+        tcpAttemptTimeouts[key] = timeout
+        DispatchQueue.main.asyncAfter(deadline: .now() + 4, execute: timeout)
 
         conn.stateUpdateHandler = { [weak self] state in
             Task { @MainActor [weak self] in
                 guard let self else { return }
                 switch state {
                 case .ready:
-                    self.isConnected = true
-                    self.statusText = "iPhone conectado"
-                    self.startReceiving(on: conn)
+                    if self.inFlightTCP[key] == token {
+                        self.inFlightTCP.removeValue(forKey: key)
+                        self.tcpAttemptTimeouts.removeValue(forKey: key)?.cancel()
+                    }
+                    if candidateId == nil {
+                        let id = self.addCandidate(
+                            kind: kind,
+                            sendFrame: { [weak conn] data in conn?.send(content: data, completion: .contentProcessed { _ in }) },
+                            disconnect: { conn.cancel() }
+                        )
+                        candidateId = id
+                        self.tcpConnections[id] = conn
+                        self.startReceiving(on: conn, candidateId: id)
+                        self.sendPing(to: id)
+                    }
                 case .failed, .cancelled:
-                    self.isConnected = false
-                    self.statusText = "Desconectado"
+                    if self.inFlightTCP[key] == token {
+                        self.inFlightTCP.removeValue(forKey: key)
+                        self.tcpAttemptTimeouts.removeValue(forKey: key)?.cancel()
+                    }
+                    if kind == .usb, self.connectionMode.kind == .usb, self.autoEnabled {
+                        self.statusText = "USB no disponible (172.20.10.1), reintentando..."
+                    }
+                    if let id = candidateId {
+                        candidateId = nil
+                        self.tcpConnections.removeValue(forKey: id)
+                        self.removeCandidate(id)
+                    }
                 default:
                     break
                 }
@@ -263,30 +700,545 @@ public final class MacClientTransport: ObservableObject {
         conn.start(queue: queue)
     }
 
-    private func startReceiving(on connection: NWConnection) {
+    private func scheduleUsbRetry(port: UInt16) {
+        usbRetryWorkItem?.cancel()
+        let work = DispatchWorkItem { [weak self] in
+            Task { @MainActor [weak self] in
+                guard let self, self.autoEnabled, self.allows(.usb),
+                      !self.candidates.values.contains(where: { $0.kind == .usb }) else { return }
+                self.connectUSB(port: port)
+            }
+        }
+        usbRetryWorkItem = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + 5, execute: work)
+    }
+
+    // MARK: Ping / medición de latencia y selección del mejor transporte
+
+    private func startPingTimerIfNeeded() {
+        guard pingTimer == nil else { return }
+        pingTimer = Timer.scheduledTimer(withTimeInterval: 1.0, repeats: true) { [weak self] _ in
+            Task { @MainActor [weak self] in
+                guard let self else { return }
+                for id in self.candidates.keys { self.sendPing(to: id) }
+            }
+        }
+    }
+
+    private func sendPing(to candidateId: UUID) {
+        guard let candidate = candidates[candidateId],
+              let frame = WireFraming.encode(.ping(id: nextPingId(candidateId: candidateId))) else { return }
+        candidate.sendFrame(frame)
+    }
+
+    private func nextPingId(candidateId: UUID) -> UInt32 {
+        pingCounter &+= 1
+        pendingPings[pingCounter] = (candidateId: candidateId, sentAt: Date())
+        return pingCounter
+    }
+
+    private func handleMessage(_ message: WireMessage, from candidateId: UUID) {
+        guard let candidate = candidates[candidateId] else { return }
+        switch message {
+        case .pong(let id):
+            guard let pending = pendingPings.removeValue(forKey: id), pending.candidateId == candidateId else { return }
+            let rttMs = Date().timeIntervalSince(pending.sentAt) * 1000
+            candidateLatencies[candidate.kind] = rttMs
+            activateIfBest(candidateId: candidateId, rttMs: rttMs)
+        case .ping(let id):
+            if let frame = WireFraming.encode(.pong(id: id)) { candidate.sendFrame(frame) }
+        default:
+            // Solo se entrega a la app lo que llega por el transporte activo;
+            // el resto de candidatos quedan en segundo plano sondeando latencia.
+            guard candidateId == activeCandidateId else { return }
+            // Nada de payloads grandes por BLE: saturan el enlace y congelan la UI.
+            if candidate.kind == .bluetooth {
+                switch message {
+                case .cameraFrame, .capturedPhoto, .audioData:
+                    return
+                default:
+                    break
+                }
+            }
+            onMessage?(message)
+        }
+    }
+
+    private func activateIfBest(candidateId: UUID, rttMs: Double) {
+        guard let candidate = candidates[candidateId] else { return }
+        if activeCandidateId == nil {
+            activate(candidateId: candidateId, rttMs: rttMs)
+            return
+        }
+        guard candidateId != activeCandidateId,
+              let activeId = activeCandidateId,
+              let active = candidates[activeId] else { return }
+        // BLE es el último recurso: nunca desplaza a un candidato TCP conectado,
+        // y cualquier TCP desplaza a BLE en cuanto responde al ping.
+        if candidate.kind == .bluetooth && candidates.values.contains(where: { $0.kind != .bluetooth }) {
+            return
+        }
+        if active.kind == .bluetooth && candidate.kind != .bluetooth {
+            activate(candidateId: candidateId, rttMs: rttMs)
+            return
+        }
+        guard let activeRtt = candidateLatencies[active.kind] else { return }
+        // Cambiar solo si el candidato es claramente mejor (25% menos latencia).
+        if rttMs < activeRtt * 0.75 {
+            activate(candidateId: candidateId, rttMs: rttMs)
+        }
+    }
+
+    private func activate(candidateId: UUID, rttMs: Double) {
+        guard let candidate = candidates[candidateId] else { return }
+        activeCandidateId = candidateId
+        activeTransport = candidate.kind
+        latencyMs = rttMs
+        isConnected = true
+        statusText = "Conectado por \(candidate.kind.displayName) · \(Int(rttMs.rounded())) ms"
+    }
+
+    private func addCandidate(kind: WireTransportKind, sendFrame: @escaping (Data) -> Void, disconnect: @escaping () -> Void) -> UUID {
+        let id = UUID()
+        candidates[id] = Candidate(id: id, kind: kind, sendFrame: sendFrame, disconnect: disconnect)
+        if activeCandidateId == nil {
+            // Primer candidato listo: se usa enseguida y el ping confirma/cambia.
+            isConnected = true
+            activeCandidateId = id
+            activeTransport = kind
+            statusText = "Conectado por \(kind.displayName)"
+        } else if activeTransport == .bluetooth, kind != .bluetooth {
+            // Un TCP (WiFi/USB) siempre tiene prioridad sobre BLE.
+            activeCandidateId = id
+            activeTransport = kind
+            latencyMs = candidateLatencies[kind]
+            statusText = "Conectado por \(kind.displayName)"
+        }
+        return id
+    }
+
+    private func removeCandidate(_ id: UUID) {
+        guard let removed = candidates.removeValue(forKey: id) else { return }
+        pendingPings = pendingPings.filter { $0.value.candidateId != id }
+        if bleCandidateId == id { bleCandidateId = nil }
+        if activeCandidateId == id {
+            activeCandidateId = nil
+            // Elegir el candidato restante de menor latencia conocida.
+            let best = candidates.values.min { a, b in
+                (candidateLatencies[a.kind] ?? .greatestFiniteMagnitude) < (candidateLatencies[b.kind] ?? .greatestFiniteMagnitude)
+            }
+            if let best {
+                activate(candidateId: best.id, rttMs: candidateLatencies[best.kind] ?? 0)
+            } else {
+                isConnected = false
+                activeTransport = nil
+                latencyMs = nil
+                if autoEnabled {
+                    statusText = connectionMode.kind.map { "Buscando iPhone (\($0.displayName))..." }
+                        ?? "Buscando iPhone (WiFi/USB/Bluetooth)..."
+                } else {
+                    statusText = "Desconectado"
+                }
+            }
+            _ = removed
+        }
+    }
+
+    private func startReceiving(on connection: NWConnection, candidateId: UUID) {
         WireFraming.receiveNextFrame(on: connection, handler: { [weak self] msg in
             Task { @MainActor [weak self] in
-                self?.onMessage?(msg)
+                self?.handleMessage(msg, from: candidateId)
             }
         }, onError: { [weak self] in
             Task { @MainActor [weak self] in
-                self?.isConnected = false
-                self?.statusText = "Desconectado"
+                guard let self else { return }
+                self.tcpConnections.removeValue(forKey: candidateId)
+                self.removeCandidate(candidateId)
             }
         })
     }
 
     public func stop() {
+        autoEnabled = false
+        usbRetryWorkItem?.cancel()
+        usbRetryWorkItem = nil
+        pingTimer?.invalidate()
+        pingTimer = nil
+        retryTimer?.invalidate()
+        retryTimer = nil
+        tcpAttemptTimeouts.values.forEach { $0.cancel() }
+        tcpAttemptTimeouts.removeAll()
+        inFlightTCP.removeAll()
         browser?.cancel()
         browser = nil
-        connection?.cancel()
-        connection = nil
+        let all = candidates
+        candidates.removeAll()
+        all.values.forEach { $0.disconnect() }
+        tcpConnections.removeAll()
+        bleCentral?.stop()
+        bleCentral = nil
+        bleCandidateId = nil
+        activeCandidateId = nil
+        pendingPings.removeAll()
+        wifiAttemptTimes.removeAll()
+        knownWiFiEndpoints.removeAll()
+        lastWiFiAttemptAt = nil
+        candidateLatencies = [:]
         isConnected = false
+        activeTransport = nil
+        latencyMs = nil
         statusText = "Desconectado"
     }
 
     public func send(_ message: WireMessage) {
-        guard isConnected, let conn = connection, let frame = WireFraming.encode(message) else { return }
-        conn.send(content: frame, completion: .contentProcessed { _ in })
+        guard let activeId = activeCandidateId,
+              let candidate = candidates[activeId],
+              let frame = WireFraming.encode(message) else { return }
+        candidate.sendFrame(frame)
+    }
+}
+
+/// UUIDs del servicio BLE propio. El iPhone es periférico (notifica por TX y
+/// recibe por RX); el Mac es central (escanea, se suscribe a TX y escribe en RX).
+enum BleUUIDs {
+    static var service: CBUUID { CBUUID(string: "6A2F0000-1000-4A57-9E3D-5C0FFEE12345") }
+    static var tx: CBUUID { CBUUID(string: "6A2F0001-1000-4A57-9E3D-5C0FFEE12345") } // iPhone -> Mac (notify)
+    static var rx: CBUUID { CBUUID(string: "6A2F0002-1000-4A57-9E3D-5C0FFEE12345") } // Mac -> iPhone (write)
+}
+
+/// Acumula chunks BLE y extrae frames completos (longitud UInt32 + payload),
+/// el mismo framing que usa el transporte TCP.
+final class FrameReassembler: @unchecked Sendable {
+    private var buffer = Data()
+    private let lock = NSLock()
+
+    func append(_ data: Data) -> [WireMessage] {
+        lock.lock()
+        defer { lock.unlock() }
+        buffer.append(data)
+        var messages: [WireMessage] = []
+        while buffer.count >= 4 {
+            let length = buffer.withUnsafeBytes { $0.load(as: UInt32.self).bigEndian }
+            guard length > 0, length < 10_000_000 else {
+                buffer.removeAll()
+                break
+            }
+            guard buffer.count >= 4 + Int(length) else { break }
+            let payload = buffer.subdata(in: 4..<(4 + Int(length)))
+            buffer.removeSubrange(0..<(4 + Int(length)))
+            if let msg = try? JSONDecoder().decode(WireMessage.self, from: payload) {
+                messages.append(msg)
+            }
+        }
+        return messages
+    }
+}
+
+func chunked(_ data: Data, maxChunk: Int) -> [Data] {
+    guard maxChunk > 0, !data.isEmpty else { return data.isEmpty ? [] : [data] }
+    return stride(from: 0, to: data.count, by: maxChunk).map {
+        data.subdata(in: $0..<min($0 + maxChunk, data.count))
+    }
+}
+
+// MARK: - iPhone (periférico)
+
+public final class PhoneBlePeripheral: NSObject, CBPeripheralManagerDelegate, @unchecked Sendable {
+    // @Sendable: estas closures se ejecutan en la cola del delegado BLE, no en el MainActor.
+    public var onChunkReceived: (@Sendable (Data) -> Void)?
+    public var onSubscriptionChange: (@Sendable (Bool) -> Void)?
+
+    private var manager: CBPeripheralManager?
+    private var txCharacteristic: CBMutableCharacteristic?
+    private let lock = NSLock()
+    private var subscribed = false
+    private var started = false
+    private var pendingData = Data()
+    private var pendingOffset = 0
+    private let sendQueue = DispatchQueue(label: "com.sensoresiphone.ble.send")
+
+    public override init() { super.init() }
+
+    public func start() {
+        lock.lock()
+        guard !started else { lock.unlock(); return }
+        started = true
+        lock.unlock()
+        manager = CBPeripheralManager(delegate: self, queue: DispatchQueue(label: "com.sensoresiphone.ble.peripheral"))
+    }
+
+    public var isSubscribed: Bool {
+        lock.lock(); defer { lock.unlock() }
+        return subscribed
+    }
+
+    public func sendData(_ data: Data) {
+        // Todo el buffer se manipula en sendQueue: el hilo llamante (p. ej. el
+        // gesto del trackpad en el main) solo encola, nunca espera locks ni
+        // copia el buffer. Avanzar con offset evita el removeFirst cuadrático.
+        sendQueue.async { [weak self] in
+            guard let self else { return }
+            if self.pendingOffset >= self.pendingData.count {
+                self.pendingData.removeAll()
+                self.pendingOffset = 0
+            }
+            self.pendingData.append(data)
+            if self.pendingData.count - self.pendingOffset > 1_000_000 {
+                self.pendingData.removeAll()
+                self.pendingOffset = 0
+            }
+            self.flushPending()
+        }
+    }
+
+    private func flushPending() {
+        // Solo se llama desde sendQueue.
+        while pendingOffset < pendingData.count {
+            guard isSubscribed, let manager, let tx = txCharacteristic else { return }
+            // 180 bytes: chunk seguro para el MTU negociado habitual (>=185).
+            let end = min(pendingOffset + 180, pendingData.count)
+            let chunk = Data(pendingData[pendingOffset..<end])
+            if !manager.updateValue(chunk, for: tx, onSubscribedCentrals: nil) {
+                // Sin espacio en la cola BLE: esperar a
+                // peripheralManagerIsReady(toUpdateSubscribers:) (no inundar).
+                return
+            }
+            pendingOffset = end
+            if pendingOffset >= pendingData.count {
+                pendingData.removeAll()
+                pendingOffset = 0
+            } else if pendingOffset > 65_536 {
+                pendingData.removeFirst(pendingOffset)
+                pendingOffset = 0
+            }
+        }
+    }
+
+    public func peripheralManagerIsReady(toUpdateSubscribers manager: CBPeripheralManager) {
+        sendQueue.async { [weak self] in self?.flushPending() }
+    }
+
+    public func peripheralManagerDidUpdateState(_ manager: CBPeripheralManager) {
+        guard manager.state == .poweredOn else { return }
+        let tx = CBMutableCharacteristic(
+            type: BleUUIDs.tx,
+            properties: [.notify, .read],
+            value: nil,
+            permissions: [.readable]
+        )
+        let rx = CBMutableCharacteristic(
+            type: BleUUIDs.rx,
+            properties: [.write, .writeWithoutResponse],
+            value: nil,
+            permissions: [.writeable]
+        )
+        let service = CBMutableService(type: BleUUIDs.service, primary: true)
+        service.characteristics = [tx, rx]
+        txCharacteristic = tx
+        manager.add(service)
+    }
+
+    public func peripheralManager(_ manager: CBPeripheralManager, didAdd service: CBService, error: Error?) {
+        guard error == nil else { return }
+        manager.startAdvertising([
+            CBAdvertisementDataServiceUUIDsKey: [BleUUIDs.service],
+            CBAdvertisementDataLocalNameKey: "Sensores iPhone",
+        ])
+    }
+
+    public func peripheralManager(_ manager: CBPeripheralManager, central: CBCentral, didSubscribeTo characteristic: CBCharacteristic) {
+        lock.lock(); subscribed = true; lock.unlock()
+        onSubscriptionChange?(true)
+        sendQueue.async { [weak self] in self?.flushPending() }
+    }
+
+    public func peripheralManager(_ manager: CBPeripheralManager, central: CBCentral, didUnsubscribeFrom characteristic: CBCharacteristic) {
+        lock.lock(); subscribed = false; lock.unlock()
+        onSubscriptionChange?(false)
+    }
+
+    public func peripheralManager(_ manager: CBPeripheralManager, didReceiveWrite requests: [CBATTRequest]) {
+        for request in requests {
+            if let value = request.value { onChunkReceived?(value) }
+            manager.respond(to: request, withResult: .success)
+        }
+    }
+}
+
+// MARK: - Mac (central)
+
+public final class MacBleCentral: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate, @unchecked Sendable {
+    // @Sendable: se ejecutan en la cola del delegado BLE, no en el MainActor.
+    public var onChunkReceived: (@Sendable (Data) -> Void)?
+    public var onReady: (@Sendable () -> Void)?
+    public var onDisconnected: (@Sendable () -> Void)?
+
+    private var manager: CBCentralManager?
+    private var peripheral: CBPeripheral?
+    private var rxCharacteristic: CBCharacteristic?
+    private let lock = NSLock()
+    private var wantScan = false
+    private var ready = false
+    private var pendingData = Data()
+    private var pendingOffset = 0
+    private let sendQueue = DispatchQueue(label: "com.sensoresiphone.ble.central.send")
+
+    public override init() { super.init() }
+
+    public func startScanning() {
+        lock.lock()
+        wantScan = true
+        let central = manager
+        lock.unlock()
+        if central == nil {
+            manager = CBCentralManager(delegate: self, queue: DispatchQueue(label: "com.sensoresiphone.ble.central"))
+        } else if central?.state == .poweredOn {
+            scan()
+        }
+    }
+
+    public func stop() {
+        lock.lock()
+        wantScan = false
+        ready = false
+        let periph = peripheral
+        let central = manager
+        lock.unlock()
+        if let periph, let central, periph.state == .connected {
+            central.cancelPeripheralConnection(periph)
+        }
+        central?.stopScan()
+        lock.lock()
+        peripheral = nil
+        rxCharacteristic = nil
+        lock.unlock()
+    }
+
+    public var isReady: Bool {
+        lock.lock(); defer { lock.unlock() }
+        return ready
+    }
+
+    public func sendData(_ data: Data) {
+        // Buffer solo en sendQueue (offset en vez de removeFirst cuadrático);
+        // el llamante no espera locks.
+        sendQueue.async { [weak self] in
+            guard let self else { return }
+            if self.pendingOffset >= self.pendingData.count {
+                self.pendingData.removeAll()
+                self.pendingOffset = 0
+            }
+            self.pendingData.append(data)
+            if self.pendingData.count - self.pendingOffset > 256_000 {
+                self.pendingData.removeAll()
+                self.pendingOffset = 0
+            }
+            self.flushPending()
+        }
+    }
+
+    private func flushPending() {
+        // Solo se llama desde sendQueue.
+        while pendingOffset < pendingData.count {
+            lock.lock()
+            let periph = peripheral
+            let rx = rxCharacteristic
+            let isReady = ready
+            lock.unlock()
+            guard isReady, let periph, let rx else { return }
+            // Respetar el control de flujo: escribir sin respuesta con la
+            // cola llena inunda el enlace y puede bloquear al proceso.
+            guard periph.canSendWriteWithoutResponse else { return }
+            let mtu = periph.maximumWriteValueLength(for: .withoutResponse)
+            let chunkSize = mtu > 0 ? mtu : 180
+            let end = min(pendingOffset + chunkSize, pendingData.count)
+            let chunk = Data(pendingData[pendingOffset..<end])
+            periph.writeValue(chunk, for: rx, type: .withoutResponse)
+            pendingOffset = end
+            if pendingOffset >= pendingData.count {
+                pendingData.removeAll()
+                pendingOffset = 0
+            } else if pendingOffset > 65_536 {
+                pendingData.removeFirst(pendingOffset)
+                pendingOffset = 0
+            }
+        }
+    }
+
+    public func peripheralIsReady(toSendWriteWithoutResponse peripheral: CBPeripheral) {
+        sendQueue.async { [weak self] in self?.flushPending() }
+    }
+
+    private func scan() {
+        manager?.scanForPeripherals(withServices: [BleUUIDs.service], options: nil)
+    }
+
+    public func centralManagerDidUpdateState(_ central: CBCentralManager) {
+        lock.lock(); let scanning = wantScan; lock.unlock()
+        if central.state == .poweredOn && scanning { scan() }
+    }
+
+    public func centralManager(_ central: CBCentralManager, didDiscover peripheral: CBPeripheral, advertisementData: [String: Any], rssi RSSI: NSNumber) {
+        lock.lock()
+        guard self.peripheral == nil else { lock.unlock(); return }
+        self.peripheral = peripheral
+        lock.unlock()
+        central.stopScan()
+        peripheral.delegate = self
+        central.connect(peripheral, options: nil)
+    }
+
+    public func centralManager(_ central: CBCentralManager, didConnect peripheral: CBPeripheral) {
+        peripheral.discoverServices([BleUUIDs.service])
+    }
+
+    public func centralManager(_ central: CBCentralManager, didFailToConnect peripheral: CBPeripheral, error: Error?) {
+        lock.lock()
+        self.peripheral = nil
+        let scanning = wantScan
+        lock.unlock()
+        if scanning { scan() }
+    }
+
+    public func centralManager(_ central: CBCentralManager, didDisconnectPeripheral peripheral: CBPeripheral, error: Error?) {
+        lock.lock()
+        self.peripheral = nil
+        rxCharacteristic = nil
+        ready = false
+        let scanning = wantScan
+        lock.unlock()
+        sendQueue.async { [weak self] in
+            self?.pendingData.removeAll()
+            self?.pendingOffset = 0
+        }
+        onDisconnected?()
+        if scanning { scan() }
+    }
+
+    public func peripheral(_ peripheral: CBPeripheral, didDiscoverServices error: Error?) {
+        guard let service = peripheral.services?.first(where: { $0.uuid == BleUUIDs.service }) else { return }
+        peripheral.discoverCharacteristics([BleUUIDs.tx, BleUUIDs.rx], for: service)
+    }
+
+    public func peripheral(_ peripheral: CBPeripheral, didDiscoverCharacteristicsFor service: CBService, error: Error?) {
+        guard service.uuid == BleUUIDs.service else { return }
+        for characteristic in service.characteristics ?? [] {
+            if characteristic.uuid == BleUUIDs.tx {
+                peripheral.setNotifyValue(true, for: characteristic)
+            } else if characteristic.uuid == BleUUIDs.rx {
+                lock.lock(); rxCharacteristic = characteristic; lock.unlock()
+            }
+        }
+    }
+
+    public func peripheral(_ peripheral: CBPeripheral, didUpdateNotificationStateFor characteristic: CBCharacteristic, error: Error?) {
+        guard characteristic.uuid == BleUUIDs.tx, characteristic.isNotifying else { return }
+        lock.lock(); ready = true; lock.unlock()
+        onReady?()
+    }
+
+    public func peripheral(_ peripheral: CBPeripheral, didUpdateValueFor characteristic: CBCharacteristic, error: Error?) {
+        guard characteristic.uuid == BleUUIDs.tx, let value = characteristic.value else { return }
+        onChunkReceived?(value)
     }
 }

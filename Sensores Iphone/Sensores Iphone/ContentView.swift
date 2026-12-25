@@ -20,7 +20,9 @@ struct ContentView: View {
     @AppStorage("isSpeakerActive") private var isSpeakerActive = false
     @AppStorage("isCameraActive") private var isCameraActive = false
     @AppStorage("isFrontCamera") private var isFrontCamera = false
-    @AppStorage("isTrackpadActive") private var isTrackpadActive = false
+    // Volátil a propósito: al arrancar siempre se muestra la pantalla principal,
+    // nunca el trackpad de la sesión anterior. El Mac puede activarlo en sesión.
+    @State private var isTrackpadActive = false
     @State private var isKeyboardMode = false
     @State private var isTrackpadLandscape = false
     @State private var currentZoom: CGFloat = 1.0
@@ -52,7 +54,7 @@ struct ContentView: View {
                             }
                         }
                         Spacer()
-                        Text("WiFi")
+                        Text(server.connectedTransportsText)
                             .font(.caption)
                             .padding(.horizontal, 8)
                             .padding(.vertical, 4)
@@ -333,6 +335,7 @@ struct ContentView: View {
             }
         }
         .onAppear {
+            isTrackpadActive = false
             AVCaptureDevice.requestAccess(for: .video) { _ in }
             AVAudioApplication.requestRecordPermission { _ in }
             if isSensorsEnabled { sensorService.start() }

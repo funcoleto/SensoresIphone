@@ -6,6 +6,8 @@
 	<array>
 		<string>_sensoresiphone._tcp</string>
 	</array>
+	<key>NSBluetoothAlwaysUsageDescription</key>
+	<string>Se usa Bluetooth para conectar el iPhone con el Mac y enviar sensores, audio y cámara con la menor latencia posible.</string>
 	<key>NSLocalNetworkUsageDescription</key>
 	<string>Se necesita acceso a la red local para conectar el iPhone con tu Mac.</string>
 	<key>NSCameraUsageDescription</key>

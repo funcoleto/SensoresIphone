@@ -181,6 +181,8 @@ struct ContentView: View {
     @AppStorage("speakerVolume") private var speakerVolume: Double = 1.0
     @AppStorage("mouseSpeed") private var mouseSpeed: Double = 1.8
     @AppStorage("manualIP") private var manualIP: String = ""
+    @AppStorage("autoConnectEnabled") private var autoConnectEnabled = true
+    @AppStorage("connectionMode") private var connectionModeRaw = WireConnectionMode.automatic.rawValue
     @State private var launchAtLogin = (SMAppService.mainApp.status == .enabled)
     @State private var showInfo = false
 
@@ -205,6 +207,20 @@ struct ContentView: View {
                             Text(client.statusText)
                                 .font(.subheadline)
                                 .foregroundStyle(.secondary)
+                            Toggle("Intentar conectar siempre (WiFi/USB/Bluetooth)", isOn: $autoConnectEnabled)
+                                .toggleStyle(.checkbox)
+                                .font(.caption)
+                                .onChange(of: autoConnectEnabled) { enabled in
+                                    client.setAutoConnect(enabled)
+                                }
+                            if !client.candidateLatencies.isEmpty {
+                                Text(client.candidateLatencies
+                                    .sorted { $0.key.rawValue < $1.key.rawValue }
+                                    .map { "\($0.key.displayName): \(Int($0.value.rounded())) ms" }
+                                    .joined(separator: " · "))
+                                    .font(.caption.monospacedDigit())
+                                    .foregroundStyle(.secondary)
+                            }
                         }
                     }
 
@@ -236,9 +252,11 @@ struct ContentView: View {
 
                     Button(client.isConnected ? "Desconectar" : "Buscar y Conectar") {
                         if client.isConnected {
+                            autoConnectEnabled = false
                             client.stop()
                         } else {
-                            client.startBrowsing()
+                            autoConnectEnabled = true
+                            client.setConnectionMode(WireConnectionMode(rawValue: connectionModeRaw) ?? .automatic)
                         }
                     }
                     .buttonStyle(.borderedProminent)
@@ -246,17 +264,36 @@ struct ContentView: View {
 
                 Divider()
 
+                // Modo de conexión: automático (menor latencia) o forzado a un transporte
+                Picker("Conexión", selection: $connectionModeRaw) {
+                    ForEach(WireConnectionMode.allCases) { mode in
+                        Text(mode.rawValue).tag(mode.rawValue)
+                    }
+                }
+                .pickerStyle(.segmented)
+                .labelsHidden()
+                .onChange(of: connectionModeRaw) { raw in
+                    client.setConnectionMode(WireConnectionMode(rawValue: raw) ?? .automatic,
+                                             startImmediately: autoConnectEnabled)
+                }
+                .help("Automático: usa WiFi, USB o Bluetooth, el de menor latencia. Solo …: fuerza ese transporte.")
+
                 // Fila de conexión manual / USB y estado del driver
                 HStack(spacing: 12) {
                     TextField("IP del iPhone", text: $manualIP)
                         .textFieldStyle(.roundedBorder)
                         .frame(width: 140)
                     Button("Conectar IP") {
+                        autoConnectEnabled = true
+                        connectionModeRaw = WireConnectionMode.wifi.rawValue
+                        client.setConnectionMode(.wifi)
                         client.connectManual(host: manualIP)
                     }
                     .disabled(manualIP.trimmingCharacters(in: .whitespaces).isEmpty)
                     Button("USB") {
-                        client.connectUSB()
+                        autoConnectEnabled = true
+                        connectionModeRaw = WireConnectionMode.usb.rawValue
+                        client.setConnectionMode(.usb)
                     }
                     .help("Conectar por cable USB (requiere Compartir Internet por USB activo en el iPhone)")
 
@@ -617,7 +654,8 @@ struct ContentView: View {
             client.onMessage = { msg in
                 handle(msg)
             }
-            client.startBrowsing()
+            client.setConnectionMode(WireConnectionMode(rawValue: connectionModeRaw) ?? .automatic,
+                                     startImmediately: autoConnectEnabled)
         }
     }
 
@@ -655,7 +693,7 @@ struct ContentView: View {
             if let img = NSImage(data: data) {
                 capturedPhotos.insert((UUID(), Date(), img), at: 0)
             }
-        case .selectLens, .setZoom:
+        case .selectLens, .setZoom, .ping, .pong:
             break
         case .mouseClick(let button):
             clickMouse(right: button == "right")

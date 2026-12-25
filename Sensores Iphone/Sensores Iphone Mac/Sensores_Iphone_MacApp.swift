@@ -17,6 +17,28 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         nc.addObserver(self, selector: #selector(windowDidBecomeKey(_:)), name: NSWindow.didBecomeKeyNotification, object: nil)
         nc.addObserver(self, selector: #selector(windowDidMiniaturize(_:)), name: NSWindow.didMiniaturizeNotification, object: nil)
         nc.addObserver(self, selector: #selector(windowDidDeminiaturize(_:)), name: NSWindow.didDeminiaturizeNotification, object: nil)
+        // Arranque solo en la barra superior: icono de menú sin abrir la ventana.
+        // SwiftUI crea/muestra la ventana principal al lanzar, así que se oculta
+        // en el siguiente ciclo del run loop, cuando ya existe.
+        NSApp.setActivationPolicy(.accessory)
+        showStatusItem()
+        DispatchQueue.main.async { [weak self] in
+            guard let self else { return }
+            // Solo la ventana principal *visible* (la que SwiftUI acaba de abrir).
+            // No tocar ventanas internas de SwiftUI (p. ej. TUINSWindow): no
+            // pueden hacerse clave y romperían el "Mostrar ventana" posterior.
+            for win in NSApp.windows where self.isMainWindow(win) && win.isVisible {
+                self.mainWindow = win
+                win.delegate = self
+                win.orderOut(nil)
+            }
+            self.hideToMenuBar(true)
+        }
+    }
+
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
+        if !flag { showMainWindow() }
+        return true
     }
 
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {
@@ -86,12 +108,30 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         statusItem = nil
     }
 
+    private func candidateMainWindow() -> NSWindow? {
+        // Descartar ventanas internas de SwiftUI que capturó el arranque en
+        // caliente: no pueden hacerse clave (canBecomeKeyWindow == NO).
+        if let mainWindow, mainWindow.canBecomeKey { return mainWindow }
+        mainWindow = nil
+        return NSApp.windows.first(where: { isMainWindow($0) && $0.canBecomeKey })
+    }
+
     @objc private func showMainWindow() {
         hideToMenuBar(false)
         NSApp.activate(ignoringOtherApps: true)
-        if let win = mainWindow ?? NSApp.windows.first(where: { isMainWindow($0) }) {
-            win.deminiaturize(nil)
+        // El cambio de activation policy a .regular no es instantáneo: si se
+        // pide clave en el mismo ciclo la ventana aún no puede serlo
+        // ("makeKeyWindow called on TUINSWindow ... returned NO"). Diferir
+        // la orden un ciclo y reintentar si sigue sin ser clave.
+        DispatchQueue.main.async { [weak self] in
+            guard let self, let win = self.candidateMainWindow() else { return }
+            self.mainWindow = win
+            if win.isMiniaturized { win.deminiaturize(nil) }
+            win.orderFront(nil)
             win.makeKeyAndOrderFront(nil)
+            if !win.isKeyWindow {
+                DispatchQueue.main.async { win.makeKeyAndOrderFront(nil) }
+            }
         }
     }
 

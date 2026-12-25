@@ -2,6 +2,9 @@ import Foundation
 import Network
 import Combine
 import CoreBluetooth
+#if canImport(Darwin)
+import Darwin
+#endif
 
 public struct CameraLensInfo: Codable, Hashable, Sendable {
     public let id: String
@@ -392,6 +395,10 @@ public final class MacClientTransport: ObservableObject {
     private var bleCentral: MacBleCentral?
     private var bleCandidateId: UUID?
     private let bleReassembler = FrameReassembler()
+    private var usbmuxTunnel: UsbmuxTunnel?
+    private var usbmuxCandidateId: UUID?
+    private var inFlightUsbmux = false
+    private let usbmuxReassembler = FrameReassembler()
     private var activeCandidateId: UUID?
     private var pendingPings: [UInt32: (candidateId: UUID, sentAt: Date)] = [:]
     private var pingCounter: UInt32 = 0
@@ -597,12 +604,61 @@ public final class MacClientTransport: ObservableObject {
 
     public func connectUSB(port: UInt16 = 50505) {
         guard allows(.usb) else { return }
+        // Vía A: TCP por la interfaz de Compartir Internet (si existe).
         if usbTetherInterface() != nil {
             connectTCP(host: "172.20.10.1", port: port, kind: .usb)
-        } else if connectionMode.kind == .usb {
-            statusText = "USB: activa Compartir Internet por USB en el iPhone (sin interfaz 172.20.10.x)"
         }
+        // Vía B: túnel usbmuxd directo por el cable, sin hotspot.
+        attemptUsbmux(port: port)
         scheduleUsbRetry(port: port)
+    }
+
+    private func attemptUsbmux(port: UInt16) {
+        guard allows(.usb), !inFlightUsbmux,
+              !candidates.values.contains(where: { $0.kind == .usb }) else { return }
+        inFlightUsbmux = true
+        if connectionMode.kind == .usb {
+            statusText = "Buscando por USB (túnel usbmuxd)..."
+        }
+        DispatchQueue.global(qos: .default).async { [weak self] in
+            let tunnel = UsbmuxTunnel.connectUSB(port: port)
+            Task { @MainActor [weak self] in
+                guard let self else { return }
+                self.inFlightUsbmux = false
+                guard let tunnel else {
+                    if self.connectionMode.kind == .usb, self.autoEnabled {
+                        self.statusText = "USB: túnel usbmuxd no disponible, reintentando..."
+                    }
+                    return
+                }
+                self.registerUsbmuxCandidate(tunnel)
+            }
+        }
+    }
+
+    private func registerUsbmuxCandidate(_ tunnel: UsbmuxTunnel) {
+        guard usbmuxCandidateId == nil else { return }
+        let id = addCandidate(kind: .usb, sendFrame: { tunnel.send($0) }, disconnect: { tunnel.close() })
+        usbmuxCandidateId = id
+        usbmuxTunnel = tunnel
+        let reassembler = usbmuxReassembler
+        tunnel.onData = { [weak self] data in
+            let messages = reassembler.append(data)
+            Task { @MainActor [weak self] in
+                guard let self, self.candidates[id] != nil else { return }
+                for msg in messages { self.handleMessage(msg, from: id) }
+            }
+        }
+        tunnel.onClose = { [weak self] in
+            Task { @MainActor [weak self] in
+                guard let self else { return }
+                if self.usbmuxTunnel === tunnel { self.usbmuxTunnel = nil }
+                if self.usbmuxCandidateId == id { self.usbmuxCandidateId = nil }
+                self.removeCandidate(id)
+            }
+        }
+        tunnel.startReading()
+        sendPing(to: id)
     }
 
     public func connectManual(host: String, port: UInt16 = 50505) {
@@ -878,6 +934,10 @@ public final class MacClientTransport: ObservableObject {
         bleCentral?.stop()
         bleCentral = nil
         bleCandidateId = nil
+        usbmuxTunnel?.close()
+        usbmuxTunnel = nil
+        usbmuxCandidateId = nil
+        inFlightUsbmux = false
         activeCandidateId = nil
         pendingPings.removeAll()
         wifiAttemptTimes.removeAll()
@@ -924,8 +984,12 @@ final class FrameReassembler: @unchecked Sendable {
                 break
             }
             guard buffer.count >= 4 + Int(length) else { break }
-            let payload = buffer.subdata(in: 4..<(4 + Int(length)))
-            buffer.removeSubrange(0..<(4 + Int(length)))
+            // Índices desde startIndex: tras removeSubrange puede no ser 0.
+            let frameStart = buffer.startIndex
+            let payloadStart = buffer.index(frameStart, offsetBy: 4)
+            let payloadEnd = buffer.index(frameStart, offsetBy: 4 + Int(length))
+            let payload = Data(buffer[payloadStart..<payloadEnd])
+            buffer.removeSubrange(frameStart..<payloadEnd)
             if let msg = try? JSONDecoder().decode(WireMessage.self, from: payload) {
                 messages.append(msg)
             }
@@ -936,8 +1000,10 @@ final class FrameReassembler: @unchecked Sendable {
 
 func chunked(_ data: Data, maxChunk: Int) -> [Data] {
     guard maxChunk > 0, !data.isEmpty else { return data.isEmpty ? [] : [data] }
-    return stride(from: 0, to: data.count, by: maxChunk).map {
-        data.subdata(in: $0..<min($0 + maxChunk, data.count))
+    return stride(from: 0, to: data.count, by: maxChunk).map { offset in
+        let start = data.index(data.startIndex, offsetBy: offset)
+        let end = data.index(data.startIndex, offsetBy: min(offset + maxChunk, data.count))
+        return Data(data[start..<end])
     }
 }
 
@@ -996,8 +1062,12 @@ public final class PhoneBlePeripheral: NSObject, CBPeripheralManagerDelegate, @u
         while pendingOffset < pendingData.count {
             guard isSubscribed, let manager, let tx = txCharacteristic else { return }
             // 180 bytes: chunk seguro para el MTU negociado habitual (>=185).
+            // Ojo: tras removeFirst el startIndex de Data puede no ser 0;
+            // acceder siempre con índices derivados de startIndex.
             let end = min(pendingOffset + 180, pendingData.count)
-            let chunk = Data(pendingData[pendingOffset..<end])
+            let startIndex = pendingData.index(pendingData.startIndex, offsetBy: pendingOffset)
+            let endIndex = pendingData.index(pendingData.startIndex, offsetBy: end)
+            let chunk = Data(pendingData[startIndex..<endIndex])
             if !manager.updateValue(chunk, for: tx, onSubscribedCentrals: nil) {
                 // Sin espacio en la cola BLE: esperar a
                 // peripheralManagerIsReady(toUpdateSubscribers:) (no inundar).
@@ -1152,7 +1222,10 @@ public final class MacBleCentral: NSObject, CBCentralManagerDelegate, CBPeripher
             let mtu = periph.maximumWriteValueLength(for: .withoutResponse)
             let chunkSize = mtu > 0 ? mtu : 180
             let end = min(pendingOffset + chunkSize, pendingData.count)
-            let chunk = Data(pendingData[pendingOffset..<end])
+            // Índices desde startIndex: tras removeFirst puede no ser 0.
+            let startIndex = pendingData.index(pendingData.startIndex, offsetBy: pendingOffset)
+            let endIndex = pendingData.index(pendingData.startIndex, offsetBy: end)
+            let chunk = Data(pendingData[startIndex..<endIndex])
             periph.writeValue(chunk, for: rx, type: .withoutResponse)
             pendingOffset = end
             if pendingOffset >= pendingData.count {
@@ -1240,5 +1313,197 @@ public final class MacBleCentral: NSObject, CBCentralManagerDelegate, CBPeripher
     public func peripheral(_ peripheral: CBPeripheral, didUpdateValueFor characteristic: CBCharacteristic, error: Error?) {
         guard characteristic.uuid == BleUUIDs.tx, let value = characteristic.value else { return }
         onChunkReceived?(value)
+    }
+}
+
+// MARK: - Túnel USB vía usbmuxd (sin Compartir Internet)
+
+/// Túnel TCP-sobre-USB hacia un puerto del iPhone usando el demonio del
+/// sistema usbmuxd (`/var/run/usbmuxd`), el mismo mecanismo que iproxy/Xcode:
+/// no requiere hotspot ni interfaz 172.20.10.x, solo el cable USB y que la
+/// app iOS esté escuchando en su puerto.
+public final class UsbmuxTunnel: @unchecked Sendable {
+    public var onData: (@Sendable (Data) -> Void)?
+    public var onClose: (@Sendable () -> Void)?
+
+    private let fd: Int32
+    private let sendQueue = DispatchQueue(label: "com.sensoresiphone.usbmux.send")
+    private let stateLock = NSLock()
+    private var closed = false
+
+    private init(fd: Int32) {
+        self.fd = fd
+    }
+
+    public func startReading() {
+        DispatchQueue.global(qos: .default).async { [weak self] in
+            guard let self else { return }
+            while true {
+                var header = Data(count: 4)
+                guard Self.readExact(fd, into: &header) else { break }
+                let length = header.withUnsafeBytes { $0.load(as: UInt32.self).littleEndian }
+                guard length > 0, length < 10_000_000 else { break }
+                var payload = Data(count: Int(length))
+                guard Self.readExact(fd, into: &payload) else { break }
+                onData?(payload)
+            }
+            close()
+        }
+    }
+
+    public func send(_ data: Data) {
+        sendQueue.async { [weak self] in
+            guard let self else { return }
+            data.withUnsafeBytes { ptr in
+                guard let base = ptr.baseAddress else { return }
+                var sent = 0
+                while sent < data.count {
+                    let n = Darwin.send(fd, base.advanced(by: sent), data.count - sent, 0)
+                    if n < 0 {
+                        if errno == EINTR { continue }
+                        break
+                    }
+                    sent += n
+                }
+            }
+        }
+    }
+
+    public func close() {
+        stateLock.lock()
+        if closed {
+            stateLock.unlock()
+            return
+        }
+        closed = true
+        stateLock.unlock()
+        shutdown(fd, SHUT_RDWR)
+        Darwin.close(fd)
+        onClose?()
+    }
+
+    // MARK: Protocolo usbmuxd (plist binario, cabecera LE de 16 bytes)
+
+    private static func readExact(_ fd: Int32, into data: inout Data) -> Bool {
+        var offset = 0
+        let total = data.count
+        while offset < total {
+            let n = data.withUnsafeMutableBytes { ptr -> Int in
+                guard let base = ptr.baseAddress else { return -1 }
+                return Darwin.recv(fd, base.advanced(by: offset), total - offset, 0)
+            }
+            if n < 0 {
+                if errno == EINTR { continue }
+                return false
+            }
+            if n == 0 { return false }
+            offset += n
+        }
+        return true
+    }
+
+    private static func writeAll(_ fd: Int32, _ data: Data) -> Bool {
+        var sent = 0
+        while sent < data.count {
+            let n = data.withUnsafeBytes { ptr -> Int in
+                guard let base = ptr.baseAddress else { return -1 }
+                return Darwin.send(fd, base.advanced(by: sent), data.count - sent, 0)
+            }
+            if n < 0 {
+                if errno == EINTR { continue }
+                return false
+            }
+            sent += n
+        }
+        return true
+    }
+
+    private static func sendPlist(fd: Int32, dict: [String: Any], tag: UInt32) -> Bool {
+        guard let payload = try? PropertyListSerialization.data(fromPropertyList: dict, format: .binary, options: 0) else { return false }
+        var header = Data(count: 16)
+        header.withUnsafeMutableBytes { ptr in
+            ptr.storeBytes(of: UInt32(payload.count + 16).littleEndian, toByteOffset: 0, as: UInt32.self)
+            ptr.storeBytes(of: UInt32(1).littleEndian, toByteOffset: 4, as: UInt32.self)
+            ptr.storeBytes(of: UInt32(8).littleEndian, toByteOffset: 8, as: UInt32.self)
+            ptr.storeBytes(of: tag.littleEndian, toByteOffset: 12, as: UInt32.self)
+        }
+        return writeAll(fd, header) && writeAll(fd, payload)
+    }
+
+    private static func readPlist(fd: Int32) -> [String: Any]? {
+        var header = Data(count: 16)
+        guard readExact(fd, into: &header) else { return nil }
+        let length = header.withUnsafeBytes { $0.load(as: UInt32.self).littleEndian }
+        guard length >= 16, length < 4_000_000 else { return nil }
+        var payload = Data(count: Int(length) - 16)
+        guard readExact(fd, into: &payload) else { return nil }
+        return (try? PropertyListSerialization.propertyList(from: payload, options: [], format: nil)) as? [String: Any]
+    }
+
+    private static func openUsbmuxSocket() -> Int32? {
+        let fd = socket(AF_UNIX, SOCK_STREAM, 0)
+        guard fd >= 0 else { return nil }
+        var timeout = timeval(tv_sec: 5, tv_usec: 0)
+        setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &timeout, socklen_t(MemoryLayout<timeval>.size))
+        setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &timeout, socklen_t(MemoryLayout<timeval>.size))
+        var addr = sockaddr_un()
+        addr.sun_family = sa_family_t(AF_UNIX)
+        let path = "/var/run/usbmuxd"
+        _ = path.withCString { src in
+            withUnsafeMutablePointer(to: &addr.sun_path) { dst in
+                dst.withMemoryRebound(to: CChar.self, capacity: 104) { $0.initialize(from: src, count: strlen(src) + 1) }
+            }
+        }
+        let len = socklen_t(MemoryLayout<sockaddr_un>.size)
+        let result = withUnsafePointer(to: &addr) { ptr in
+            ptr.withMemoryRebound(to: sockaddr.self, capacity: 1) { connect(fd, $0, len) }
+        }
+        if result != 0 {
+            Darwin.close(fd)
+            return nil
+        }
+        return fd
+    }
+
+    /// Bloqueante: busca el primer dispositivo USB y abre el túnel hacia el
+    /// puerto del iPhone. Debe llamarse fuera del hilo principal.
+    public static func connectUSB(port: UInt16) -> UsbmuxTunnel? {
+        guard let listFd = openUsbmuxSocket() else { return nil }
+        defer { Darwin.close(listFd) }
+        guard sendPlist(fd: listFd, dict: [
+            "MessageType": "ListDevices",
+            "ProgName": "Sensores iPhone Mac",
+            "ClientVersionString": "1.0",
+        ], tag: 1) else { return nil }
+        guard let response = readPlist(fd: listFd),
+              let devices = response["DeviceList"] as? [[String: Any]] else { return nil }
+        var deviceID: Int?
+        for device in devices {
+            let properties = device["Properties"] as? [String: Any]
+            if (properties?["ConnectionType"] as? String) == "USB",
+               let id = (properties?["DeviceID"] as? NSNumber)?.intValue {
+                deviceID = id
+                break
+            }
+        }
+        guard let deviceID else { return nil }
+
+        guard let fd = openUsbmuxSocket() else { return nil }
+        guard sendPlist(fd: fd, dict: [
+            "MessageType": "Connect",
+            "DeviceID": deviceID,
+            "PortNumber": NSNumber(value: UInt16(bigEndian: port)),
+            "ProgName": "Sensores iPhone Mac",
+            "ClientVersionString": "1.0",
+        ], tag: 2) else {
+            Darwin.close(fd)
+            return nil
+        }
+        guard let result = readPlist(fd: fd),
+              (result["Number"] as? NSNumber)?.intValue == 0 else {
+            Darwin.close(fd)
+            return nil
+        }
+        return UsbmuxTunnel(fd: fd)
     }
 }

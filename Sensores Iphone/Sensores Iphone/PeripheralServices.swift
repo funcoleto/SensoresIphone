@@ -289,8 +289,7 @@ final class TrackpadTouchView: UIView {
     private var activeTouches: [UITouch: CGPoint] = [:]
     private var touchStartTime: Date?
     private var totalMovement: CGFloat = 0
-    private var twoFingerHoldTimer: Timer?
-    private var rightClickTriggered = false
+    private var tapHandled = false
 
     override init(frame: CGRect) {
         super.init(frame: frame)
@@ -306,26 +305,16 @@ final class TrackpadTouchView: UIView {
         }
         let count = event?.allTouches?.count ?? activeTouches.count
         if count >= 5 {
-            twoFingerHoldTimer?.invalidate()
             onFiveFingerExit?()
             return
         }
         if activeTouches.count == 1 {
             touchStartTime = Date()
             totalMovement = 0
-            rightClickTriggered = false
-        } else if activeTouches.count == 2 {
-            totalMovement = 0
-            rightClickTriggered = false
-            twoFingerHoldTimer?.invalidate()
-            twoFingerHoldTimer = Timer.scheduledTimer(withTimeInterval: 1.0, repeats: false) { [weak self] _ in
-                guard let self, self.activeTouches.count == 2, self.totalMovement < 12 else { return }
-                self.rightClickTriggered = true
-                self.onClick?("right")
-            }
-        } else {
-            twoFingerHoldTimer?.invalidate()
+            tapHandled = false
         }
+        // Con el segundo dedo no se reinicia el gesto: si venía de mover el
+        // cursor, el toque de 2 dedos no debe contar como clic derecho.
     }
 
     override func touchesMoved(_ touches: Set<UITouch>, with event: UIEvent?) {
@@ -334,10 +323,6 @@ final class TrackpadTouchView: UIView {
         let dx = curr.x - prev.x
         let dy = curr.y - prev.y
         totalMovement += hypot(dx, dy)
-
-        if totalMovement > 12 {
-            twoFingerHoldTimer?.invalidate()
-        }
 
         for t in touches {
             activeTouches[t] = t.location(in: self)
@@ -351,16 +336,25 @@ final class TrackpadTouchView: UIView {
     }
 
     override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent?) {
-        twoFingerHoldTimer?.invalidate()
-        if activeTouches.count == 1, !rightClickTriggered, totalMovement < 8,
-           let start = touchStartTime, Date().timeIntervalSince(start) < 0.25 {
-            onClick?("left")
+        // Gesto de clic: toque corto y sin mover. 1 dedo = clic izquierdo,
+        // 2 dedos = clic derecho. Si hubo movimiento con 2 dedos, era scroll
+        // (ya enviado al mover) y no debe disparar clic al soltar.
+        // `tapHandled` evita el doble clic al soltar los dedos de uno en uno.
+        let fingerCount = activeTouches.count
+        if !tapHandled, totalMovement < 12,
+           let start = touchStartTime, Date().timeIntervalSince(start) < 0.4 {
+            if fingerCount == 2 {
+                tapHandled = true
+                onClick?("right")
+            } else if fingerCount == 1 {
+                tapHandled = true
+                onClick?("left")
+            }
         }
         for t in touches { activeTouches.removeValue(forKey: t) }
     }
 
     override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent?) {
-        twoFingerHoldTimer?.invalidate()
         for t in touches { activeTouches.removeValue(forKey: t) }
     }
 }

@@ -13,7 +13,232 @@ import ServiceManagement
 import ApplicationServices
 import AVFoundation
 import ScreenCaptureKit
+import CoreBluetooth
+import Network
 import SensoresCore
+
+// MARK: - Permisos del Mac (pantalla inicial al primer arranque)
+
+enum MacPermissionState: Equatable {
+    case notDetermined, granted, denied
+    var label: String {
+        switch self {
+        case .granted: return "Concedido"
+        case .notDetermined: return "Por solicitar"
+        case .denied: return "Denegado"
+        }
+    }
+}
+
+/// Comprueba y solicita los permisos que el Mac necesita: Accesibilidad
+/// (publicar eventos de teclado/ratón), Bluetooth, Red local, Micrófono
+/// (capturar audio del sistema) y Grabación de pantalla (ScreenCaptureKit).
+@MainActor
+final class MacPermissionChecker: NSObject, ObservableObject, CBCentralManagerDelegate {
+    @Published private(set) var accessibility: MacPermissionState = .notDetermined
+    @Published private(set) var bluetooth: MacPermissionState = .notDetermined
+    @Published private(set) var localNetwork: MacPermissionState = .notDetermined
+    @Published private(set) var microphone: MacPermissionState = .notDetermined
+    @Published private(set) var screenRecording: MacPermissionState = .notDetermined
+
+    private var centralManager: CBCentralManager?
+    private var localBrowser: NWBrowser?
+
+    override init() {
+        super.init()
+        refreshAll()
+    }
+
+    /// Sin Accesibilidad no se pueden enviar teclas/clics, y sin Bluetooth
+    /// no hay conexión BLE: son los dos imprescindibles.
+    var coreGranted: Bool {
+        accessibility == .granted && bluetooth == .granted
+    }
+
+    func refreshAll() {
+        accessibility = AXIsProcessTrusted() ? .granted : .denied
+        bluetooth = Self.map(CBManager.authorization)
+        microphone = Self.map(AVCaptureDevice.authorizationStatus(for: .audio))
+        screenRecording = CGPreflightScreenCaptureAccess() ? .granted : .denied
+        // localNetwork no tiene lectura directa: se conserva el último valor.
+    }
+
+    private static func map(_ a: CBManagerAuthorization) -> MacPermissionState {
+        switch a {
+        case .allowedAlways: return .granted
+        case .denied, .restricted: return .denied
+        case .notDetermined: return .notDetermined
+        @unknown default: return .notDetermined
+        }
+    }
+
+    private static func map(_ s: AVAuthorizationStatus) -> MacPermissionState {
+        switch s {
+        case .authorized: return .granted
+        case .notDetermined: return .notDetermined
+        default: return .denied
+        }
+    }
+
+    func requestAccessibility() {
+        let options = [kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String: true] as CFDictionary
+        _ = AXIsProcessTrustedWithOptions(options)
+        refreshAll()
+    }
+
+    func requestBluetooth() {
+        if centralManager == nil {
+            centralManager = CBCentralManager(delegate: self, queue: DispatchQueue.main)
+        }
+        refreshAll()
+    }
+
+    nonisolated func centralManagerDidUpdateState(_ central: CBCentralManager) {
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            bluetooth = Self.map(CBManager.authorization)
+        }
+    }
+
+    func requestLocalNetwork() {
+        localBrowser?.cancel()
+        let browser = NWBrowser(for: .bonjour(type: "_sensoresiphone._tcp", domain: nil),
+                                using: NWParameters())
+        localBrowser = browser
+        browser.stateUpdateHandler = { [weak self] state in
+            Task { @MainActor [weak self] in
+                guard let self else { return }
+                switch state {
+                case .ready:
+                    localNetwork = .granted
+                    self.localBrowser?.cancel()
+                    self.localBrowser = nil
+                case .failed:
+                    localNetwork = .denied
+                    self.localBrowser = nil
+                default:
+                    break
+                }
+            }
+        }
+        browser.start(queue: .main)
+    }
+
+    func requestMicrophone() {
+        AVCaptureDevice.requestAccess(for: .audio) { _ in
+            Task { @MainActor [weak self] in self?.refreshAll() }
+        }
+    }
+
+    func requestScreenRecording() {
+        _ = CGRequestScreenCaptureAccess()
+        refreshAll()
+    }
+
+    func requestAll() {
+        requestAccessibility()
+        requestBluetooth()
+        requestLocalNetwork()
+        requestMicrophone()
+        requestScreenRecording()
+    }
+
+    /// Abre el panel concreto de Ajustes del Sistema para un permiso.
+    func openSettings(for pane: String) {
+        if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?\(pane)") {
+            NSWorkspace.shared.open(url)
+        }
+    }
+}
+
+private struct MacPermissionsOnboardingView: View {
+    @ObservedObject var checker: MacPermissionChecker
+    let onComplete: () -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            Text("Bienvenido a Sensores iPhone Mac")
+                .font(.title2.bold())
+            Text("Antes de empezar, concede los permisos que la app necesita en este Mac. Sin Accesibilidad no podrá enviar teclas ni clics; sin Bluetooth no podrá conectar por BLE con el iPhone. El resto se puede conceder ahora o después desde Configuración.")
+                .font(.subheadline)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+
+            permissionRow(icon: "hand.point.up.left", title: "Accesibilidad",
+                          detail: "Enviar eventos de teclado y ratón al Mac.",
+                          state: checker.accessibility, pane: "Privacy_Accessibility") { checker.requestAccessibility() }
+            permissionRow(icon: "antenna.radiowaves.left.and.right", title: "Bluetooth",
+                          detail: "Conectar con el teléfono seleccionado (Configuración ⚙️).",
+                          state: checker.bluetooth, pane: "Privacy_Bluetooth") { checker.requestBluetooth() }
+            permissionRow(icon: "network", title: "Red local",
+                          detail: "Buscar y conectar con el iPhone por WiFi/USB (Bonjour).",
+                          state: checker.localNetwork, pane: "Privacy_LocalNetwork") { checker.requestLocalNetwork() }
+            permissionRow(icon: "mic", title: "Micrófono",
+                          detail: "Capturar el audio del sistema para el altavoz del iPhone.",
+                          state: checker.microphone, pane: "Privacy_Microphone") { checker.requestMicrophone() }
+            permissionRow(icon: "video", title: "Grabación de pantalla",
+                          detail: "Capturar el audio del sistema con ScreenCaptureKit.",
+                          state: checker.screenRecording, pane: "Privacy_ScreenCapture") { checker.requestScreenRecording() }
+
+            HStack(spacing: 10) {
+                Button("Solicitar permisos") { checker.requestAll() }
+                Spacer()
+                Button("Continuar") { onComplete() }
+                    .buttonStyle(.borderedProminent)
+                    .disabled(!checker.coreGranted)
+            }
+            Text(checker.coreGranted
+                ? "Accesibilidad y Bluetooth concedidos. Puedes revisar el resto desde Configuración."
+                : "Faltan Accesibilidad y/o Bluetooth: sin ellos el teclado, el ratón y la conexión BLE no funcionarán.")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+        }
+        .padding(24)
+        .frame(width: 560)
+        .onAppear { checker.refreshAll() }
+    }
+
+    @ViewBuilder
+    private func permissionRow(icon: String, title: String, detail: String,
+                               state: MacPermissionState, pane: String,
+                               request: @escaping () -> Void) -> some View {
+        HStack(spacing: 10) {
+            Image(systemName: icon).frame(width: 24)
+            VStack(alignment: .leading, spacing: 1) {
+                Text(title).font(.subheadline.weight(.semibold))
+                Text(detail).font(.caption).foregroundStyle(.secondary)
+            }
+            Spacer()
+            Text(state.label)
+                .font(.caption.weight(.semibold))
+                .padding(.horizontal, 8)
+                .padding(.vertical, 4)
+                .background(stateColor(state).opacity(0.15))
+                .foregroundStyle(stateColor(state))
+                .clipShape(Capsule())
+            if state == .granted {
+                Image(systemName: "checkmark.circle.fill").foregroundStyle(.green)
+            } else if state == .denied {
+                Button("Ajustes") { checker.openSettings(for: pane) }
+                    .controlSize(.small)
+            } else {
+                Button("Permitir", action: request)
+                    .controlSize(.small)
+            }
+        }
+        .padding(10)
+        .background(Color(nsColor: .controlBackgroundColor))
+        .clipShape(RoundedRectangle(cornerRadius: 10))
+    }
+
+    private func stateColor(_ state: MacPermissionState) -> Color {
+        switch state {
+        case .granted: return .green
+        case .denied: return .red
+        case .notDetermined: return .orange
+        }
+    }
+}
 
 @MainActor
 final class MacAudioService: NSObject, ObservableObject, SCStreamOutput {
@@ -191,6 +416,14 @@ struct ContentView: View {
     @State private var cameraZoom: Double = 1.0
     @State private var capturedPhotos: [(id: UUID, date: Date, image: NSImage)] = []
     @State private var latestSamples: [String: SensorValue] = [:]
+    /// Modificadores que el iPhone mantiene pulsados en el Mac (vía .modifierPress).
+    @State private var heldModifiers: Set<String> = []
+    @State private var showSettings = false
+    /// Pantalla inicial de permisos del Mac: solo la primera vez.
+    @AppStorage("macPermissionsCompleted") private var macPermissionsCompleted = false
+    @State private var showPermissions = !UserDefaults.standard.bool(forKey: "macPermissionsCompleted")
+    @StateObject private var permissionChecker = MacPermissionChecker()
+    @State private var servicesStarted = false
 
     var body: some View {
         VStack(spacing: 16) {
@@ -240,6 +473,15 @@ struct ContentView: View {
                                 print("Error configurando inicio automático: \(error.localizedDescription)")
                             }
                         }
+
+                    Button {
+                        showSettings = true
+                    } label: {
+                        Image(systemName: "gearshape")
+                            .font(.title3)
+                    }
+                    .buttonStyle(.borderless)
+                    .help("Configuración (Bluetooth y conexión)")
 
                     Button {
                         showInfo = true
@@ -623,13 +865,26 @@ struct ContentView: View {
         }
         .padding(20)
         .frame(minWidth: 740, minHeight: 480)
+        .sheet(isPresented: $showPermissions) {
+            MacPermissionsOnboardingView(checker: permissionChecker) {
+                macPermissionsCompleted = true
+                showPermissions = false
+                startServices()
+            }
+        }
+        .sheet(isPresented: $showSettings) {
+            MacSettingsView(client: client,
+                            connectionModeRaw: $connectionModeRaw,
+                            autoConnectEnabled: $autoConnectEnabled,
+                            showPermissions: $showPermissions)
+        }
         .sheet(isPresented: $showInfo) {
             VStack(alignment: .leading, spacing: 12) {
                 Text("Cómo funciona Sensores iPhone Mac")
                     .font(.title3.bold())
                 Divider()
                 Text("• **Conexión**: Ambos dispositivos deben estar en la misma red WiFi.")
-                Text("• **Trackpad**: Actívalo en iOS o Mac. 1 dedo mueve/clic, 2 dedos scroll, 2 dedos 1s clic derecho, 5 dedos salir. Requiere permiso de Accesibilidad en Ajustes del Sistema.")
+                Text("• **Trackpad**: Actívalo en iOS o Mac. 1 dedo mueve el cursor, toque con 1 dedo = clic izquierdo, toque con 2 dedos = clic derecho, 2 dedos arriba/abajo = rueda del ratón, 5 dedos salir. Requiere permiso de Accesibilidad en Ajustes del Sistema.")
                 Text("• **Cámara**: Muestra vídeo en directo desde la cámara trasera del iPhone.")
                 Text("• **Micrófono**: Escucha el micrófono del iPhone en el Mac (puedes silenciar la escucha local arriba). Para que otras apps del Mac lo usen como entrada de sistema se requiere un driver de audio virtual (p. ej. BlackHole).")
                 Text("• **Altavoz**: Envía audio desde el Mac para reproducirlo en el altavoz del iPhone.")
@@ -644,10 +899,15 @@ struct ContentView: View {
             .frame(width: 480, height: 340)
         }
         .onAppear {
+            // Sin pasar la pantalla inicial de permisos no se arranca nada.
+            if macPermissionsCompleted { startServices() }
+        }
+    }
+
+    private func startServices() {
+        guard !servicesStarted else { return }
+        servicesStarted = true
             installMicDriverIfNeeded()
-            AVCaptureDevice.requestAccess(for: .audio) { _ in }
-            let options = [kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String: true] as CFDictionary
-            _ = AXIsProcessTrustedWithOptions(options)
             audioService.onMacAudioData = { data in
                 client.send(.audioData(data))
             }
@@ -656,7 +916,6 @@ struct ContentView: View {
             }
             client.setConnectionMode(WireConnectionMode(rawValue: connectionModeRaw) ?? .automatic,
                                      startImmediately: autoConnectEnabled)
-        }
     }
 
     private func handle(_ msg: WireMessage) {
@@ -701,6 +960,8 @@ struct ContentView: View {
             scrollMouse(dx: dx, dy: dy)
         case .keyPress(let keyCode, let modifiers):
             sendKey(keyCode: keyCode, modifiers: modifiers)
+        case .modifierPress(let modifier, let pressed):
+            postModifier(modifier, pressed: pressed)
         }
     }
 
@@ -725,6 +986,37 @@ struct ContentView: View {
         scroll?.post(tap: .cghidEventTap)
     }
 
+    /// Reproduce la pulsación REAL de un modificador (evento flagsChanged con
+    /// su virtual key, como el teclado físico). Poner solo el flag en otra
+    /// tecla no dispara gestos del sistema como el dictado por doble Control.
+    private func postModifier(_ modifier: String, pressed: Bool) {
+        let code: CGKeyCode
+        switch modifier {
+        case "ctrl": code = 59        // Control izquierdo
+        case "shift": code = 56       // Shift izquierdo
+        case "alt": code = 58         // Option izquierdo
+        case "altgr": code = 61       // Option derecho
+        case "cmd": code = 55         // Command izquierdo
+        case "fn": code = 63          // Fn
+        default: return
+        }
+        if pressed { heldModifiers.insert(modifier) } else { heldModifiers.remove(modifier) }
+        guard let event = CGEvent(keyboardEventSource: nil, virtualKey: code, keyDown: pressed) else { return }
+        event.type = .flagsChanged
+        event.flags = modifierFlags(for: heldModifiers)
+        event.post(tap: .cghidEventTap)
+    }
+
+    private func modifierFlags(for modifiers: Set<String>) -> CGEventFlags {
+        var flags: CGEventFlags = []
+        if modifiers.contains("ctrl") { flags.insert(.maskControl) }
+        if modifiers.contains("shift") { flags.insert(.maskShift) }
+        if modifiers.contains("alt") || modifiers.contains("altgr") { flags.insert(.maskAlternate) }
+        if modifiers.contains("cmd") { flags.insert(.maskCommand) }
+        if modifiers.contains("fn") { flags.insert(.maskSecondaryFn) }
+        return flags
+    }
+
     private func sendKey(keyCode: UInt16, modifiers: [String]) {
         if modifiers.contains("fn") {
             let mediaKey: Int32? = switch keyCode {
@@ -741,12 +1033,8 @@ struct ContentView: View {
             }
         }
 
-        var flags: CGEventFlags = []
-        if modifiers.contains("fn") { flags.insert(.maskSecondaryFn) }
-        if modifiers.contains("ctrl") { flags.insert(.maskControl) }
-        if modifiers.contains("alt") || modifiers.contains("altgr") { flags.insert(.maskAlternate) }
-        if modifiers.contains("cmd") { flags.insert(.maskCommand) }
-        if modifiers.contains("shift") { flags.insert(.maskShift) }
+        var flags = modifierFlags(for: Set(modifiers))
+        flags.formUnion(modifierFlags(for: heldModifiers))
 
         let down = CGEvent(keyboardEventSource: nil, virtualKey: CGKeyCode(keyCode), keyDown: true)
         down?.flags = flags
@@ -920,6 +1208,148 @@ struct ContentView: View {
         default:
             return "Activo"
         }
+    }
+}
+
+/// Ventana de configuración del Mac: activar/desactivar el Bluetooth, elegir
+/// el teléfono concreto (se recuerda en este Mac) y el modo de conexión.
+private struct MacSettingsView: View {
+    @ObservedObject var client: MacClientTransport
+    @Binding var connectionModeRaw: String
+    @Binding var autoConnectEnabled: Bool
+    @Binding var showPermissions: Bool
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            HStack {
+                Text("Configuración").font(.title3.bold())
+                Spacer()
+                Button("Cerrar") { dismiss() }
+            }
+
+            Section {
+                VStack(alignment: .leading, spacing: 8) {
+                    Toggle("Bluetooth activado", isOn: Binding(
+                        get: { client.bleEnabled },
+                        set: { client.setBluetoothEnabled($0) }
+                    ))
+                    Text(client.bluetoothStateText)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                    Text("El iPhone debe tener la app abierta y el permiso de Bluetooth concedido (pantalla inicial de permisos en iOS).")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+
+                    HStack {
+                        Text("Teléfonos detectados").font(.headline)
+                        Spacer()
+                        Button("Buscar de nuevo") {
+                            // Buscar/conectar por BLE exige que el modo lo
+                            // permita: si estaba en Solo WiFi/USB, pasar a Automático.
+                            if connectionModeRaw == WireConnectionMode.wifi.rawValue
+                                || connectionModeRaw == WireConnectionMode.usb.rawValue {
+                                connectionModeRaw = WireConnectionMode.automatic.rawValue
+                            }
+                            client.rescanBluetooth()
+                        }
+                        .controlSize(.small)
+                    }
+                    if client.discoveredBleDevices.isEmpty {
+                        Text("Ningún teléfono todavía: mantén la app del iPhone abierta cerca del Mac y pulsa «Buscar de nuevo».")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    } else {
+                        ForEach(client.discoveredBleDevices) { device in
+                            HStack(spacing: 10) {
+                                Image(systemName: "iphone")
+                                VStack(alignment: .leading, spacing: 1) {
+                                    Text(device.name).font(.subheadline.weight(.medium))
+                                    Text("\(client.selectedBleDeviceID == device.id ? "Seleccionado · " : "")Señal \(device.rssi) dBm")
+                                        .font(.caption)
+                                        .foregroundStyle(.secondary)
+                                }
+                                Spacer()
+                                if client.selectedBleDeviceID == device.id && client.activeTransport == .bluetooth {
+                                    Label("Conectado", systemImage: "checkmark.circle.fill")
+                                        .foregroundStyle(.green)
+                                        .font(.caption)
+                                } else if client.selectedBleDeviceID == device.id {
+                                    HStack(spacing: 6) {
+                                        ProgressView().controlSize(.small)
+                                        Text("Conectando…").font(.caption)
+                                    }
+                                } else {
+                                    Button("Conectar") {
+                                        if connectionModeRaw == WireConnectionMode.wifi.rawValue
+                                            || connectionModeRaw == WireConnectionMode.usb.rawValue {
+                                            connectionModeRaw = WireConnectionMode.automatic.rawValue
+                                        }
+                                        client.selectBleDevice(device.id)
+                                    }
+                                    .controlSize(.small)
+                                }
+                            }
+                            .padding(8)
+                            .background(Color(nsColor: .controlBackgroundColor))
+                            .clipShape(RoundedRectangle(cornerRadius: 8))
+                        }
+                    }
+                }
+            } header: {
+                Text("Bluetooth").font(.headline)
+            }
+
+            Divider()
+
+            VStack(alignment: .leading, spacing: 8) {
+                Text("Permisos").font(.headline)
+                HStack {
+                    Text("Accesibilidad, Bluetooth, red local, micrófono y grabación de pantalla.")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                    Spacer()
+                    Button("Revisar permisos…") {
+                        dismiss()
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) {
+                            showPermissions = true
+                        }
+                    }
+                    .controlSize(.small)
+                }
+            }
+
+            Divider()
+
+            VStack(alignment: .leading, spacing: 8) {
+                Text("Modo de conexión").font(.headline)
+                Picker("Conexión", selection: $connectionModeRaw) {
+                    ForEach(WireConnectionMode.allCases) { mode in
+                        Text(mode.rawValue).tag(mode.rawValue)
+                    }
+                }
+                .pickerStyle(.segmented)
+                .onChange(of: connectionModeRaw) { raw in
+                    client.setConnectionMode(WireConnectionMode(rawValue: raw) ?? .automatic,
+                                             startImmediately: autoConnectEnabled)
+                }
+                Toggle("Intentar conectar siempre (WiFi/USB/Bluetooth)", isOn: $autoConnectEnabled)
+                    .toggleStyle(.checkbox)
+                    .font(.caption)
+                    .onChange(of: autoConnectEnabled) { enabled in
+                        client.setAutoConnect(enabled)
+                    }
+                if let mode = client.activeTransport {
+                    Text("Transporte activo ahora: \(mode.displayName)")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+            }
+
+            Spacer()
+        }
+        .padding(20)
+        .frame(width: 480, height: 540)
     }
 }
 

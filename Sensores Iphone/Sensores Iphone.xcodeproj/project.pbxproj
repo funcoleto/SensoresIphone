@@ -328,6 +328,7 @@
 				INFOPLIST_KEY_NSLocalNetworkUsageDescription = "Se necesita acceso a la red local para conectar el iPhone con tu Mac.";
 				INFOPLIST_KEY_NSMicrophoneUsageDescription = "Se necesita acceso al micrófono para capturar y enviar audio al Mac.";
 				INFOPLIST_KEY_NSMotionUsageDescription = "Se necesita acceso a los sensores de movimiento para enviar datos de orientación y movimiento al Mac.";
+				INFOPLIST_KEY_NSLocationWhenInUseUsageDescription = "Se necesita ubicación para enviar coordenadas GPS al Mac.";
 				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
 				INFOPLIST_KEY_UIApplicationSupportsIndirectInputEvents = YES;
 				INFOPLIST_KEY_UILaunchScreen_Generation = YES;
@@ -363,6 +364,7 @@
 				INFOPLIST_KEY_NSLocalNetworkUsageDescription = "Se necesita acceso a la red local para conectar el iPhone con tu Mac.";
 				INFOPLIST_KEY_NSMicrophoneUsageDescription = "Se necesita acceso al micrófono para capturar y enviar audio al Mac.";
 				INFOPLIST_KEY_NSMotionUsageDescription = "Se necesita acceso a los sensores de movimiento para enviar datos de orientación y movimiento al Mac.";
+				INFOPLIST_KEY_NSLocationWhenInUseUsageDescription = "Se necesita ubicación para enviar coordenadas GPS al Mac.";
 				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
 				INFOPLIST_KEY_UIApplicationSupportsIndirectInputEvents = YES;
 				INFOPLIST_KEY_UILaunchScreen_Generation = YES;

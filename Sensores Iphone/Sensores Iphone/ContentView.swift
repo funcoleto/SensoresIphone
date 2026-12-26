@@ -8,6 +8,9 @@
 
 import SwiftUI
 import AVFoundation
+import CoreBluetooth
+import CoreLocation
+import Network
 import SensoresCore
 
 struct ContentView: View {
@@ -29,6 +32,12 @@ struct ContentView: View {
     @AppStorage("isSensorsEnabled") private var isSensorsEnabled = true
     @AppStorage("speakerVolume") private var speakerVolume: Double = 1.0
     @State private var showInfo = false
+    /// Pantalla inicial de permisos: solo la primera vez (o hasta concederlos).
+    @AppStorage("permissionsCompleted") private var permissionsCompleted = false
+    @State private var showPermissions = !UserDefaults.standard.bool(forKey: "permissionsCompleted")
+    @StateObject private var permissionChecker = AppPermissionChecker()
+    @State private var servicesStarted = false
+    @Environment(\.scenePhase) private var scenePhase
 
     private let sensorIds = [
         "userAcceleration", "gravity", "motion"
@@ -246,9 +255,14 @@ struct ContentView: View {
         .fullScreenCover(isPresented: $isTrackpadActive) {
             ZStack {
                 if isKeyboardMode {
-                    RemoteKeyboardView { keyCode, modifiers in
-                        server.send(.keyPress(keyCode: keyCode, modifiers: modifiers))
-                    }
+                    RemoteKeyboardView(
+                        onKey: { keyCode, modifiers in
+                            server.send(.keyPress(keyCode: keyCode, modifiers: modifiers))
+                        },
+                        onModifier: { modifier, pressed in
+                            server.send(.modifierPress(modifier: modifier, pressed: pressed))
+                        }
+                    )
                     .padding(.bottom, 60)
                 } else {
                     FullScreenTrackpadView(
@@ -268,7 +282,7 @@ struct ContentView: View {
 
                     HStack(spacing: 12) {
                         if !isKeyboardMode {
-                            Text("1 dedo: mover/tap • 2 dedos: scroll • 2 dedos 1s: clic der. • 5 dedos: salir")
+                            Text("1 dedo: mover • toque 1 dedo: clic izq. • toque 2 dedos: clic der. • 2 dedos ↑↓: rueda • 5 dedos: salir")
                                 .font(.caption2)
                                 .lineLimit(2)
                                 .allowsHitTesting(false)
@@ -316,8 +330,8 @@ struct ContentView: View {
                     Section("Gestos del Trackpad") {
                         Label("1 dedo: mover el cursor", systemImage: "hand.point.up.left")
                         Label("Tap con 1 dedo: clic izquierdo", systemImage: "hand.tap")
-                        Label("2 dedos arriba/abajo: scroll (ruleta)", systemImage: "arrow.up.arrow.down")
-                        Label("2 dedos mantenidos 1s: clic secundario", systemImage: "contextualmenu.and.cursorarrow")
+                        Label("Tap con 2 dedos: clic derecho", systemImage: "contextualmenu.and.cursorarrow")
+                        Label("2 dedos arriba/abajo: rueda del ratón (scroll)", systemImage: "arrow.up.arrow.down")
                         Label("Tocar con 5 dedos: salir del Trackpad", systemImage: "hand.raised")
                     }
                     Section("Periféricos") {
@@ -334,10 +348,45 @@ struct ContentView: View {
                 }
             }
         }
+        .fullScreenCover(isPresented: $showPermissions) {
+            PermissionsOnboardingView(checker: permissionChecker) {
+                permissionsCompleted = true
+                showPermissions = false
+                startServices()
+            }
+        }
+        .onChange(of: scenePhase) { _, phase in
+            // Al volver de Ajustes, refrescar el estado de los permisos.
+            if phase == .active { permissionChecker.refreshAll() }
+        }
         .onAppear {
+            // Sin permisos concedidos manda la pantalla inicial: no se
+            // arranca ningún servicio hasta pasarla.
+            if permissionsCompleted { startServices() }
+        }
+        .onChange(of: server.isConnected) { _, connected in
+            if connected {
+                let lenses = cameraService.availableLenses.map { CameraLensInfo(id: $0.id, name: $0.name) }
+                server.send(.cameraLenses(lenses))
+            }
+        }
+        .onReceive(sendTimer) { _ in
+            if case .gravity(let gx, let gy, _) = sensorService.latestSamples["gravity"] {
+                cameraService.updateOrientation(gravityX: gx, gravityY: gy)
+            }
+            guard server.isConnected, isSensorsEnabled else { return }
+            for id in sensorIds {
+                if let value = sensorService.latestSamples[id] {
+                    server.send(.sensorSample(SensorSample(sensorId: id, timestamp: Date(), value: value)))
+                }
+            }
+        }
+    }
+
+    private func startServices() {
+        guard !servicesStarted else { return }
+        servicesStarted = true
             isTrackpadActive = false
-            AVCaptureDevice.requestAccess(for: .video) { _ in }
-            AVAudioApplication.requestRecordPermission { _ in }
             if isSensorsEnabled { sensorService.start() }
             if isMicActive { audioService.setMic(active: true) }
             if isSpeakerActive { audioService.setSpeaker(active: true) }
@@ -381,24 +430,6 @@ struct ContentView: View {
                 }
             }
             server.start()
-        }
-        .onChange(of: server.isConnected) { _, connected in
-            if connected {
-                let lenses = cameraService.availableLenses.map { CameraLensInfo(id: $0.id, name: $0.name) }
-                server.send(.cameraLenses(lenses))
-            }
-        }
-        .onReceive(sendTimer) { _ in
-            if case .gravity(let gx, let gy, _) = sensorService.latestSamples["gravity"] {
-                cameraService.updateOrientation(gravityX: gx, gravityY: gy)
-            }
-            guard server.isConnected, isSensorsEnabled else { return }
-            for id in sensorIds {
-                if let value = sensorService.latestSamples[id] {
-                    server.send(.sensorSample(SensorSample(sensorId: id, timestamp: Date(), value: value)))
-                }
-            }
-        }
     }
 
     private func fmt(_ v: Double) -> String {
@@ -443,6 +474,265 @@ struct ContentView: View {
     }
 }
 
+// MARK: - Permisos (pantalla inicial al primer arranque)
+
+enum AppPermissionState: Equatable {
+    case notDetermined, granted, denied
+    var label: String {
+        switch self {
+        case .granted: return "Concedido"
+        case .notDetermined: return "Por solicitar"
+        case .denied: return "Denegado"
+        }
+    }
+}
+
+/// Comprueba y solicita los permisos que la app necesita para funcionar:
+/// cámara, micrófono, Bluetooth, red local y ubicación. Sin ellos el
+/// servidor WiFi/BLE, la cámara y el micrófono no arrancan bien.
+@MainActor
+final class AppPermissionChecker: NSObject, ObservableObject, CBCentralManagerDelegate, CLLocationManagerDelegate {
+    @Published private(set) var camera: AppPermissionState = .notDetermined
+    @Published private(set) var microphone: AppPermissionState = .notDetermined
+    @Published private(set) var bluetooth: AppPermissionState = .notDetermined
+    @Published private(set) var localNetwork: AppPermissionState = .notDetermined
+    @Published private(set) var location: AppPermissionState = .notDetermined
+
+    private var centralManager: CBCentralManager?
+    private let locationManager = CLLocationManager()
+    private var localBrowser: NWBrowser?
+
+    override init() {
+        super.init()
+        locationManager.delegate = self
+        refreshAll()
+    }
+
+    /// Permisos sin los cuales la app no conecta (WiFi/USB/BLE) ni captura.
+    var coreGranted: Bool {
+        camera == .granted && microphone == .granted && bluetooth == .granted
+    }
+
+    func refreshAll() {
+        camera = Self.map(AVCaptureDevice.authorizationStatus(for: .video))
+        microphone = Self.map(AVAudioApplication.shared.recordPermission)
+        bluetooth = Self.map(CBManager.authorization)
+        location = Self.map(locationManager.authorizationStatus)
+        // localNetwork no tiene lectura directa: se conserva el último valor.
+    }
+
+    private static func map(_ s: AVAuthorizationStatus) -> AppPermissionState {
+        switch s {
+        case .authorized: return .granted
+        case .notDetermined: return .notDetermined
+        default: return .denied
+        }
+    }
+
+    private static func map(_ p: AVAudioApplication.recordPermission) -> AppPermissionState {
+        switch p {
+        case .granted: return .granted
+        case .denied: return .denied
+        case .undetermined: return .notDetermined
+        @unknown default: return .notDetermined
+        }
+    }
+
+    private static func map(_ a: CBManagerAuthorization) -> AppPermissionState {
+        switch a {
+        case .allowedAlways: return .granted
+        case .denied, .restricted: return .denied
+        case .notDetermined: return .notDetermined
+        @unknown default: return .notDetermined
+        }
+    }
+
+    private static func map(_ s: CLAuthorizationStatus) -> AppPermissionState {
+        switch s {
+        case .authorizedWhenInUse, .authorizedAlways: return .granted
+        case .notDetermined: return .notDetermined
+        default: return .denied
+        }
+    }
+
+    func requestCamera() {
+        AVCaptureDevice.requestAccess(for: .video) { _ in
+            Task { @MainActor [weak self] in self?.refreshAll() }
+        }
+    }
+
+    func requestMicrophone() {
+        AVAudioApplication.requestRecordPermission { _ in
+            Task { @MainActor [weak self] in self?.refreshAll() }
+        }
+    }
+
+    func requestBluetooth() {
+        // Crear el CBCentralManager es lo que muestra el aviso de Bluetooth.
+        if centralManager == nil {
+            centralManager = CBCentralManager(delegate: self, queue: DispatchQueue.main)
+        }
+        refreshAll()
+    }
+
+    nonisolated func centralManagerDidUpdateState(_ central: CBCentralManager) {
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            bluetooth = Self.map(CBManager.authorization)
+        }
+    }
+
+    func requestLocalNetwork() {
+        // Navegar por Bonjour es lo que muestra el aviso de «Red local» en iOS.
+        localBrowser?.cancel()
+        let browser = NWBrowser(for: .bonjour(type: "_sensoresiphone._tcp", domain: nil),
+                                using: NWParameters())
+        localBrowser = browser
+        browser.stateUpdateHandler = { [weak self] state in
+            Task { @MainActor [weak self] in
+                guard let self else { return }
+                switch state {
+                case .ready:
+                    localNetwork = .granted
+                    self.localBrowser?.cancel()
+                    self.localBrowser = nil
+                case .failed:
+                    localNetwork = .denied
+                    self.localBrowser = nil
+                default:
+                    break
+                }
+            }
+        }
+        browser.start(queue: .main)
+    }
+
+    func requestLocation() {
+        locationManager.requestWhenInUseAuthorization()
+    }
+
+    nonisolated func locationManagerDidChangeAuthorization(_ manager: CLLocationManager) {
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            location = Self.map(manager.authorizationStatus)
+        }
+    }
+
+    /// Solicita todos los permisos en secuencia.
+    func requestAll() {
+        requestCamera()
+        requestMicrophone()
+        requestBluetooth()
+        requestLocalNetwork()
+        requestLocation()
+    }
+}
+
+private struct PermissionsOnboardingView: View {
+    @ObservedObject var checker: AppPermissionChecker
+    let onComplete: () -> Void
+
+    var body: some View {
+        NavigationStack {
+            VStack(spacing: 0) {
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 16) {
+                        Text("Antes de empezar")
+                            .font(.largeTitle.bold())
+                        Text("Sensores iPhone necesita estos permisos para conectar con tu Mac por WiFi, USB o Bluetooth y enviar sensores, cámara y audio. Si falta alguno, la función correspondiente no funcionará.")
+                            .font(.subheadline)
+                            .foregroundStyle(.secondary)
+
+                        permissionRow(icon: "camera", title: "Cámara",
+                                      detail: "Vídeo en directo al Mac.",
+                                      state: checker.camera) { checker.requestCamera() }
+                        permissionRow(icon: "mic", title: "Micrófono",
+                                      detail: "Audio del iPhone al Mac.",
+                                      state: checker.microphone) { checker.requestMicrophone() }
+                        permissionRow(icon: "antenna.radiowaves.left.and.right", title: "Bluetooth",
+                                      detail: "Conexión BLE con el Mac en este y otros Mac.",
+                                      state: checker.bluetooth) { checker.requestBluetooth() }
+                        permissionRow(icon: "network", title: "Red local",
+                                      detail: "Conexión WiFi/USB (servidor en el puerto 50505).",
+                                      state: checker.localNetwork) { checker.requestLocalNetwork() }
+                        permissionRow(icon: "location", title: "Ubicación",
+                                      detail: "Coordenadas GPS opcionales (si se deniega, el resto sigue funcionando).",
+                                      state: checker.location) { checker.requestLocation() }
+                    }
+                    .padding()
+                }
+
+                VStack(spacing: 10) {
+                    Button("Solicitar permisos") { checker.requestAll() }
+                        .buttonStyle(.bordered)
+                    Button("Continuar") { onComplete() }
+                        .buttonStyle(.borderedProminent)
+                        .disabled(!checker.coreGranted)
+                    Text(checker.coreGranted
+                        ? "Permisos principales concedidos. Puedes abrir los ajustes desde el icono de información si cambias de opinión."
+                        : "Concede al menos Cámara, Micrófono y Bluetooth para continuar. Si los denegaste, ábrelos desde Ajustes (botón de la fila).")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .multilineTextAlignment(.center)
+                }
+                .padding()
+            }
+            .navigationTitle("Permisos")
+            .onAppear { checker.refreshAll() }
+        }
+    }
+
+    @ViewBuilder
+    private func permissionRow(icon: String, title: String, detail: String,
+                               state: AppPermissionState, request: @escaping () -> Void) -> some View {
+        HStack(spacing: 12) {
+            Image(systemName: icon)
+                .font(.title3)
+                .frame(width: 28)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(title).font(.subheadline.weight(.semibold))
+                Text(detail).font(.caption).foregroundStyle(.secondary)
+            }
+            Spacer()
+            Text(state.label)
+                .font(.caption.weight(.semibold))
+                .padding(.horizontal, 8)
+                .padding(.vertical, 4)
+                .background(stateColor(state).opacity(0.15))
+                .foregroundStyle(stateColor(state))
+                .clipShape(Capsule())
+            if state == .granted {
+                Image(systemName: "checkmark.circle.fill").foregroundStyle(.green)
+            } else if state == .denied {
+                Button("Ajustes") { openSettings() }
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+            } else {
+                Button("Permitir", action: request)
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+            }
+        }
+        .padding(12)
+        .background(Color(.secondarySystemBackground))
+        .clipShape(RoundedRectangle(cornerRadius: 12))
+    }
+
+    private func stateColor(_ state: AppPermissionState) -> Color {
+        switch state {
+        case .granted: return .green
+        case .denied: return .red
+        case .notDetermined: return .orange
+        }
+    }
+
+    private func openSettings() {
+        if let url = URL(string: UIApplication.openSettingsURLString) {
+            UIApplication.shared.open(url)
+        }
+    }
+}
+
 private struct PeripheralButton: View {
     let title: String
     let systemImage: String
@@ -474,7 +764,13 @@ private struct PeripheralButton: View {
 
 private struct RemoteKeyboardView: View {
     let onKey: (UInt16, [String]) -> Void
+    /// Pulsación/soltado real de un modificador en el Mac (flagsChanged).
+    let onModifier: (String, Bool) -> Void
     @State private var activeModifiers: Set<String> = []
+    /// Si está activado, los modificadores (Ctrl, Shift…) se quedan pulsados
+    /// y se aplican a todas las teclas siguientes hasta desactivarlos.
+    /// Si está desactivado, se aplican solo a la siguiente tecla y se liberan.
+    @AppStorage("keyboardModifiersLocked") private var modifiersLocked = false
 
     private let modifiersList = [
         ("Fn", "fn"), ("Ctrl", "ctrl"), ("Alt", "alt"), ("AltGr", "altgr"), ("Cmd", "cmd"), ("Shift", "shift")
@@ -505,13 +801,48 @@ private struct RemoteKeyboardView: View {
                     ForEach(modifiersList, id: \.1) { title, id in
                         let isOn = activeModifiers.contains(id)
                         Button(title) {
-                            if isOn { activeModifiers.remove(id) } else { activeModifiers.insert(id) }
+                            toggleModifier(id)
                         }
                         .buttonStyle(.borderedProminent)
                         .tint(isOn ? .orange : .gray.opacity(0.4))
                         .controlSize(.small)
                     }
                 }
+
+                // Bloqueo de modificadores: varios usos seguidos con Ctrl/Shift…
+                Button {
+                    modifiersLocked.toggle()
+                    // Al desbloquear, soltar también los modificadores activos
+                    // para que no queden pulsados por error.
+                    if !modifiersLocked { releaseAllModifiers() }
+                } label: {
+                    Label(
+                        modifiersLocked ? "Modificadores fijos: activado" : "Modificadores fijos: desactivado",
+                        systemImage: modifiersLocked ? "lock.fill" : "lock.open"
+                    )
+                }
+                .buttonStyle(.borderedProminent)
+                .tint(modifiersLocked ? .orange : .gray.opacity(0.4))
+                .controlSize(.small)
+
+                Text(modifiersLocked
+                    ? "Ctrl, Shift, Cmd… se mantendrán pulsados en las siguientes teclas. Pulsa de nuevo para soltarlos."
+                    : "Activa el bloqueo para que Ctrl, Shift, Cmd… se apliquen a varias teclas seguidas. Desactivado solo se aplican a la siguiente tecla.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .multilineTextAlignment(.center)
+
+                // Atajo del sistema: doble pulsación de Control = Dictado en el Mac.
+                // Equivale a tocar dos veces el botón Ctrl de arriba, pero con la
+                // cadencia exacta (pulsar/soltar/pulsar/soltar) que macOS espera.
+                Button {
+                    triggerDictation()
+                } label: {
+                    Label("Dictado (doble Ctrl)", systemImage: "mic.circle")
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+                .help("Pulsa dos veces el Control izquierdo en el Mac, como con el teclado físico")
 
                 // Teclas de función F1-F12
                 LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 6), count: 6), spacing: 6) {
@@ -555,8 +886,47 @@ private struct RemoteKeyboardView: View {
         }
     }
 
+    private func toggleModifier(_ id: String) {
+        if activeModifiers.contains(id) {
+            activeModifiers.remove(id)
+            onModifier(id, false)
+        } else {
+            activeModifiers.insert(id)
+            onModifier(id, true)
+        }
+    }
+
+    private func releaseAllModifiers() {
+        for id in activeModifiers { onModifier(id, false) }
+        activeModifiers.removeAll()
+    }
+
+    /// Doble pulsación real de Control izquierdo: es lo que activa el dictado
+    /// en macOS (Preferencias → Dictado, «Pulsar Control dos veces»). También
+    /// funciona tocando dos veces seguidas el botón Ctrl de arriba.
+    private func triggerDictation() {
+        if activeModifiers.contains("ctrl") {
+            activeModifiers.remove("ctrl")
+            onModifier("ctrl", false)
+        }
+        Task { @MainActor in
+            for _ in 0..<2 {
+                onModifier("ctrl", true)
+                try? await Task.sleep(nanoseconds: 90_000_000)
+                onModifier("ctrl", false)
+                try? await Task.sleep(nanoseconds: 140_000_000)
+            }
+        }
+    }
+
     private func send(_ code: UInt16) {
         onKey(code, Array(activeModifiers))
+        // Sin bloqueo, el modificador vale solo para esta tecla (se libera
+        // también en el Mac). Con bloqueo, se mantiene para poder
+        // registrarlo varias veces seguidas.
+        if !modifiersLocked {
+            releaseAllModifiers()
+        }
     }
 }
 

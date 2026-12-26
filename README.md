@@ -44,14 +44,19 @@ Suite de dos aplicaciones (iOS y macOS) que convierten un iPhone en un periféri
 
 ### Trackpad y Teclado remoto
 - **Trackpad a pantalla completa en iOS**:
-  - **1 dedo**: mover cursor (velocidad configurable en Mac de `0.5x` a `12.0x`).
-  - **Tap con 1 dedo**: clic izquierdo.
-  - **2 dedos arriba/abajo**: scroll (ruleta del ratón).
-  - **2 dedos mantenidos 1 segundo sin moverse**: clic secundario (botón derecho).
+  - **1 dedo**: mover cursor (velocidad configurable en Mac de `0.5x` a `12.0x`); **toque con 1 dedo**: clic izquierdo.
+  - **Toque con 2 dedos**: clic derecho.
+  - **2 dedos arriba/abajo**: rueda del ratón (scroll vertical; el horizontal sigue disponible).
   - **5 dedos**: salir del modo Trackpad.
   - Botón **Horizontal / Vertical** para cambiar la orientación de la pantalla en el Trackpad.
 - **Teclado remoto**: cambio rápido entre **Trackpad** y **Teclado** desde la barra inferior. Incluye:
   - Modificadores combinables: `Fn`, `Ctrl`, `Alt`, `AltGr`, `Cmd`, `Shift`.
+  - Botón **Modificadores fijos**: al activarlo, `Ctrl`/`Shift`/`Cmd`… quedan pulsados y se aplican a varias teclas seguidas; al desactivarlo se libera tras la siguiente tecla (y suelta los modificadores activos).
+  - Los modificadores se envían como pulsación real (`flagsChanged` con la virtual key de cada modificador), igual que el teclado físico. Por eso el botón **Dictado (doble Ctrl)** —y tocar dos veces `Ctrl`— activa el dictado de macOS.
+  - **Pantalla inicial de permisos (iOS, primer arranque)**: comprueba y solicita Cámara, Micrófono, Bluetooth, Red local y Ubicación antes de arrancar ningún servicio; si un permiso fue denegado abre los Ajustes del iPhone. «Continuar» se habilita con Cámara + Micrófono + Bluetooth concedidos.
+  - **Configuración en el Mac (⚙️)**: activar/desactivar el Bluetooth, ver su estado real (activado/sin permiso/apagado), **elegir el teléfono concreto** de la lista escaneada (se recuerda en ese Mac; el identificador BLE cambia entre Macs), volver a escanear y modo de conexión Automático/WiFi/USB/Bluetooth.
+  - **Pantalla inicial de permisos (Mac, primer arranque)**: comprueba y solicita Accesibilidad, Bluetooth, Red local, Micrófono y Grabación de pantalla antes de arrancar ningún servicio; «Continuar» con Accesibilidad + Bluetooth concedidos. Reabrible desde Configuración → «Revisar permisos…».
+  - **Sin eventos duplicados en Automático (WiFi + USB)**: el transporte TCP activo es «pegajoso» (no salta al otro por latencia momentánea) y el Mac descarta repeticiones idénticas de tecla/clic/rueda llegadas por otra vía en <180 ms, así que Borrar y los clics no se ejecutan dos veces.
   - Teclas de función `F1`–`F12` (con soporte de teclas multimedia/brillo/volumen al combinar con `Fn`).
   - Teclas especiales (`Esc`, `Tab`, `Intro`, `Borrar`, flechas), fila numérica (`1`–`0`, `-`, `+`), teclado QWERTY con `Ñ`, puntuación (`,`, `.`, `/`) y barra espaciadora en la parte inferior.
 

@@ -29,6 +29,11 @@ public enum WireMessage: Codable, @unchecked Sendable {
     case setZoom(Double)
     case capturedPhoto(Data)
     case keyPress(keyCode: UInt16, modifiers: [String])
+    /// Pulsación/soltado REAL de un modificador (Ctrl, Shift, Cmd…): el Mac lo
+    /// reproduce como evento flagsChanged con su virtual key, igual que el
+    /// teclado físico. Imprescindible para gestos del sistema como el dictado
+    /// por doble pulsación de Control, que no se disparan poniendo flags a otra tecla.
+    case modifierPress(modifier: String, pressed: Bool)
     /// Sonda de latencia: el receptor responde `pong` con el mismo id por el mismo transporte.
     case ping(id: UInt32)
     case pong(id: UInt32)
@@ -41,6 +46,18 @@ public enum WireTransportKind: String, CaseIterable, Sendable {
     case usb = "USB"
     case bluetooth = "Bluetooth"
     public var displayName: String { rawValue }
+}
+
+/// Teléfono BLE detectado al escanear desde el Mac (para elegirlo en Configuración).
+public struct BleDeviceInfo: Identifiable, Hashable, Sendable {
+    public let id: UUID
+    public let name: String
+    public let rssi: Int
+    public init(id: UUID, name: String, rssi: Int) {
+        self.id = id
+        self.name = name
+        self.rssi = rssi
+    }
 }
 
 /// Modo de conexión elegido por el usuario en el Mac: automático (los tres
@@ -123,6 +140,11 @@ public final class PhoneServerTransport: ObservableObject {
     // candidatos en paralelo y se queda con el de menor latencia; solo
     // procesa los mensajes del transporte activo.
     private var connections: [UUID: NWConnection] = [:]
+    /// Conexiones que han llegado a .ready. Solo a estas se les escribe: enviar
+    /// a una conexión en .waiting/.preparing (ruta imposible, p. ej. el IPv6
+    /// link-local de AWDL) genera «error 49 / Socket is not connected» por cada
+    /// muestra de sensor y ensucia la consola sin entregar nada.
+    private var readyConnectionIDs: Set<UUID> = []
     private var blePeripheral: PhoneBlePeripheral?
     private var wifiPathMonitor: NWPathMonitor?
     private let bleReassembler = FrameReassembler()
@@ -203,10 +225,12 @@ public final class PhoneServerTransport: ObservableObject {
                 guard let self else { return }
                 switch state {
                 case .ready:
+                    self.readyConnectionIDs.insert(id)
                     self.refreshConnectedState()
                     self.statusText = "Conectado al Mac"
                     self.startReceiving(on: connection, id: id)
                 case .failed, .cancelled:
+                    self.readyConnectionIDs.remove(id)
                     self.connections.removeValue(forKey: id)
                     self.refreshConnectedState()
                     if !self.isConnected { self.statusText = "Esperando al Mac (WiFi/USB/BLE)" }
@@ -233,6 +257,7 @@ public final class PhoneServerTransport: ObservableObject {
             }
         }, onError: { [weak self] in
             Task { @MainActor [weak self] in
+                self?.readyConnectionIDs.remove(id)
                 self?.connections.removeValue(forKey: id)
                 self?.refreshConnectedState()
             }
@@ -241,9 +266,10 @@ public final class PhoneServerTransport: ObservableObject {
 
     private func refreshConnectedState() {
         let ble = blePeripheral?.isSubscribed == true
-        isConnected = !connections.isEmpty || ble
+        let tcpReady = !readyConnectionIDs.isEmpty
+        isConnected = tcpReady || ble
         var parts: [String] = []
-        if !connections.isEmpty { parts.append("WiFi/USB") }
+        if tcpReady { parts.append("WiFi/USB") }
         if ble { parts.append("Bluetooth") }
         connectedTransportsText = parts.isEmpty ? "TCP" : parts.joined(separator: " + ")
     }
@@ -295,8 +321,13 @@ public final class PhoneServerTransport: ObservableObject {
     }
 
     private func sendImmediate(_ message: WireMessage) {
+        let readyIDs = readyConnectionIDs
+        let bleActive = blePeripheral?.isSubscribed == true
+        // Sin ninguna vía lista no hay nada que hacer (evita codificar y
+        // escribir en conexiones muertas a 20 Hz con las muestras de sensor).
+        guard !readyIDs.isEmpty || bleActive else { return }
         guard let frame = WireFraming.encode(message) else { return }
-        for conn in connections.values {
+        for (id, conn) in connections where readyIDs.contains(id) {
             conn.send(content: frame, completion: .contentProcessed { _ in })
         }
         // Por BLE solo mensajes pequeños si ya hay TCP: la cámara/audio por
@@ -308,7 +339,7 @@ public final class PhoneServerTransport: ObservableObject {
         default:
             isLargePayload = false
         }
-        if !isLargePayload || connections.isEmpty {
+        if !isLargePayload || readyIDs.isEmpty {
             sendBle(message, frame: frame)
         }
     }
@@ -377,7 +408,18 @@ public final class MacClientTransport: ObservableObject {
     @Published public private(set) var candidateLatencies: [WireTransportKind: Double] = [:]
     /// Modo de conexión actual (automático o forzado a un transporte).
     @Published public private(set) var connectionMode: WireConnectionMode = .automatic
+    /// Teléfonos BLE detectados al escanear (para elegir uno en Configuración).
+    @Published public private(set) var discoveredBleDevices: [BleDeviceInfo] = []
+    /// Teléfono BLE seleccionado por el usuario en este Mac (persistido).
+    @Published public private(set) var selectedBleDeviceID: UUID?
+    /// Estado del Bluetooth de este Mac (activado, sin permiso, apagado…).
+    @Published public private(set) var bluetoothStateText = "Bluetooth: comprobando…"
+    /// Interruptor de Bluetooth (persistido); apagado no se escanea ni conecta por BLE.
+    @Published public private(set) var bleEnabled = true
     public var onMessage: ((WireMessage) -> Void)?
+
+    private let bleEnabledKey = "bleEnabled"
+    private let bleSelectedIDKey = "bleSelectedPeripheralID"
 
     private struct Candidate {
         let id: UUID
@@ -411,7 +453,73 @@ public final class MacClientTransport: ObservableObject {
     private var tcpAttemptTimeouts: [String: DispatchWorkItem] = [:]
     private let queue = DispatchQueue(label: "com.sensoresiphone.client")
 
-    public init() {}
+    public init() {
+        bleEnabled = UserDefaults.standard.object(forKey: bleEnabledKey) as? Bool ?? true
+        if let raw = UserDefaults.standard.string(forKey: bleSelectedIDKey) {
+            selectedBleDeviceID = UUID(uuidString: raw)
+        }
+    }
+
+    /// Activa/desactiva el Bluetooth: al apagarlo se deja de escanear y se
+    /// corta el candidato BLE; al encenderlo se reanuda el escaneo.
+    public func setBluetoothEnabled(_ enabled: Bool) {
+        bleEnabled = enabled
+        UserDefaults.standard.set(enabled, forKey: bleEnabledKey)
+        if enabled {
+            startBle()
+        } else {
+            if let id = bleCandidateId { removeCandidate(id) }
+            bleCentral?.stop()
+            bleCentral = nil
+            bleCandidateId = nil
+            bluetoothStateText = "Bluetooth: desactivado en Configuración"
+        }
+    }
+
+    /// Selecciona un teléfono BLE concreto (este Mac) y conecta a él.
+    /// Antes esto podía no hacer nada: si el central BLE no existía (modo
+    /// Solo WiFi/USB o auto-connect apagado) el optional-chaining lo saltaba,
+    /// y si el modo excluía Bluetooth, startBle tampoco lo creaba.
+    public func selectBleDevice(_ id: UUID) {
+        selectedBleDeviceID = id
+        UserDefaults.standard.set(id.uuidString, forKey: bleSelectedIDKey)
+        bleEnabled = true
+        UserDefaults.standard.set(true, forKey: bleEnabledKey)
+        // Conectar por BLE exige que el modo lo permita (la vista sincroniza
+        // el picker con este mismo cambio).
+        if connectionMode.kind != nil && connectionMode.kind != .bluetooth {
+            connectionMode = .automatic
+        }
+        let name = discoveredBleDevices.first(where: { $0.id == id })?.name ?? "iPhone"
+        bluetoothStateText = "Bluetooth: conectando con \(name)…"
+        if let bleCentral {
+            bleCentral.selectedPeripheralID = id
+            bleCentral.connect(to: id)
+        } else {
+            // startBle asigna selectedPeripheralID desde selectedBleDeviceID
+            // y el escaneo conectará en cuanto se descubra el teléfono.
+            startBle()
+        }
+    }
+
+    /// Vuelve a escanear en busca de teléfonos BLE.
+    public func rescanBluetooth() {
+        if !bleEnabled {
+            setBluetoothEnabled(true)
+            if bleCentral != nil { return }
+        }
+        if connectionMode.kind != nil && connectionMode.kind != .bluetooth {
+            connectionMode = .automatic
+        }
+        bluetoothStateText = "Bluetooth: buscando teléfonos…"
+        if let bleCentral {
+            bleCentral.startScanning()
+        } else {
+            // Sin central previo (modo/auto-connect apagados al arrancar)
+            // hay que crearlo: el optional-chaining anterior no hacía nada.
+            startBle()
+        }
+    }
 
     // MARK: Arranque automático (WiFi + USB + Bluetooth en paralelo)
 
@@ -420,7 +528,8 @@ public final class MacClientTransport: ObservableObject {
     }
 
     private func allows(_ kind: WireTransportKind) -> Bool {
-        connectionMode.kind == nil || connectionMode.kind == kind
+        if kind == .bluetooth && !bleEnabled { return false }
+        return connectionMode.kind == nil || connectionMode.kind == kind
     }
 
     public func startAutoConnect() {
@@ -471,12 +580,12 @@ public final class MacClientTransport: ObservableObject {
                     self.connectUSB()
                 }
                 if self.allows(.wifi), !self.candidates.values.contains(where: { $0.kind == .wifi }) {
-                    // Reintentar endpoints ya descubiertos con cadencia (15 s),
+                    // Reintentar endpoints ya descubiertos con cadencia (30 s),
                     // sin recrear el navegador: recrearlo disparaba ráfagas de
                     // conexiones contra el listener del iPhone.
                     let now = Date()
                     for (key, endpoint) in self.knownWiFiEndpoints {
-                        if let last = self.wifiAttemptTimes[key], now.timeIntervalSince(last) < 15 { continue }
+                        if let last = self.wifiAttemptTimes[key], now.timeIntervalSince(last) < 30 { continue }
                         self.connectTCP(to: endpoint, kind: .wifi)
                     }
                 }
@@ -519,11 +628,19 @@ public final class MacClientTransport: ObservableObject {
                 let sorted = results.sorted { a, b in
                     self.isIPv4Endpoint(a.endpoint) && !self.isIPv4Endpoint(b.endpoint)
                 }
+                let hasIPv4 = results.contains { self.isIPv4Endpoint($0.endpoint) }
                 for result in sorted {
                     let endpoint = result.endpoint
                     let key = self.endpointKey(endpoint)
                     self.knownWiFiEndpoints[key] = endpoint
-                    if let last = self.wifiAttemptTimes[key], Date().timeIntervalSince(last) < 15 {
+                    // Con IPv4 disponible no intentar los IPv6 link-local
+                    // (AWDL/anpi, sin ruta desde el WiFi del Mac): cada intento
+                    // abortado a los pocos segundos deja un RST en el iPhone y
+                    // una cascada de «Connection reset by peer» en su consola.
+                    // Esos endpoints quedan guardados como respaldo por si el
+                    // IPv4 desaparece (los reintentará el temporizador).
+                    if hasIPv4 && !self.isIPv4Endpoint(endpoint) { continue }
+                    if let last = self.wifiAttemptTimes[key], Date().timeIntervalSince(last) < 30 {
                         continue
                     }
                     self.connectTCP(to: endpoint, kind: .wifi)
@@ -549,6 +666,31 @@ public final class MacClientTransport: ObservableObject {
             return
         }
         let ble = MacBleCentral()
+        ble.selectedPeripheralID = selectedBleDeviceID
+        ble.onStateChange = { [weak self] state in
+            let text: String
+            switch state {
+            case .poweredOn: text = "Bluetooth: activado"
+            case .poweredOff: text = "Bluetooth: apagado (enciéndelo en el menú de Bluetooth del Mac)"
+            case .unauthorized: text = "Bluetooth: sin permiso (Ajustes del Sistema → Privacidad y seguridad → Bluetooth)"
+            case .unsupported: text = "Bluetooth: no compatible con este Mac"
+            case .resetting: text = "Bluetooth: reiniciándose…"
+            case .unknown: text = "Bluetooth: comprobando…"
+            @unknown default: text = "Bluetooth: estado desconocido"
+            }
+            Task { @MainActor [weak self] in self?.bluetoothStateText = text }
+        }
+        ble.onDiscovered = { [weak self] id, name, rssi in
+            Task { @MainActor [weak self] in
+                guard let self else { return }
+                let info = BleDeviceInfo(id: id, name: name, rssi: rssi)
+                if let idx = self.discoveredBleDevices.firstIndex(where: { $0.id == id }) {
+                    self.discoveredBleDevices[idx] = info
+                } else {
+                    self.discoveredBleDevices.append(info)
+                }
+            }
+        }
         ble.onReady = { [weak self] in
             Task { @MainActor [weak self] in self?.registerBleCandidate() }
         }
@@ -688,13 +830,14 @@ public final class MacClientTransport: ObservableObject {
         guard allows(kind) else { return }
         let key = "\(kind)|\(endpoint)"
         if kind == .wifi {
-            // Como máximo un intento WiFi cada 3 s y uno por endpoint cada
-            // 15 s: evita inundar el listener del iPhone (cientos de flujos
-            // fallidos en las trazas) cuando Bonjour anuncia varios endpoints.
+            // Como máximo un intento WiFi cada 5 s y uno por endpoint cada
+            // 30 s: evita inundar el listener del iPhone (cada intento
+            // abortado deja un RST en su consola) cuando Bonjour anuncia
+            // varios endpoints (IPv4 + varios IPv6 link-local).
             let now = Date()
-            if let lastWiFiAttemptAt, now.timeIntervalSince(lastWiFiAttemptAt) < 3 { return }
+            if let lastWiFiAttemptAt, now.timeIntervalSince(lastWiFiAttemptAt) < 5 { return }
             let endpointKey = self.endpointKey(endpoint)
-            if let last = wifiAttemptTimes[endpointKey], now.timeIntervalSince(last) < 15 { return }
+            if let last = wifiAttemptTimes[endpointKey], now.timeIntervalSince(last) < 30 { return }
             lastWiFiAttemptAt = now
             wifiAttemptTimes[endpointKey] = now
         }
@@ -724,7 +867,9 @@ public final class MacClientTransport: ObservableObject {
             }
         }
         tcpAttemptTimeouts[key] = timeout
-        DispatchQueue.main.asyncAfter(deadline: .now() + 4, execute: timeout)
+        // 8 s (antes 4): rutas AWDL/enlace-local tardan en resolver; cancelar
+        // antes de tiempo solo genera resets en el iPhone sin ningún intento útil.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 8, execute: timeout)
 
         conn.stateUpdateHandler = { [weak self] state in
             Task { @MainActor [weak self] in
@@ -842,8 +987,45 @@ public final class MacClientTransport: ObservableObject {
                     break
                 }
             }
+            // Última barrera anti-duplicados (ver isDuplicateDelivery).
+            guard !isDuplicateDelivery(message) else { return }
             onMessage?(message)
         }
+    }
+
+    private var lastDeliveredEvents: [String: Date] = [:]
+
+    /// El iPhone envía cada evento por todas las conexiones abiertas (WiFi +
+    /// USB + BLE). Aunque solo se entrega lo del transporte activo, en el
+    /// instante de un cambio de activo el mismo evento puede llegar dos veces
+    /// (una por cada vía). Se descartan las repeticiones idénticas de eventos
+    /// únicos dentro de una ventana corta; un gesto humano repetido (tocar
+    /// Borrar o hacer clic dos veces) tarda más que esa ventana.
+    private func isDuplicateDelivery(_ message: WireMessage) -> Bool {
+        let key: String
+        let window: TimeInterval
+        switch message {
+        case .keyPress(let keyCode, let modifiers):
+            key = "k\(keyCode)|\(modifiers.sorted().joined(separator: ","))"
+            window = 0.18
+        case .mouseClick(let button):
+            key = "c\(button)"
+            window = 0.18
+        case .mouseScroll(let dx, let dy):
+            key = "s\(dx)|\(dy)"
+            window = 0.1
+        default:
+            return false
+        }
+        let now = Date()
+        if let last = lastDeliveredEvents[key], now.timeIntervalSince(last) < window {
+            return true
+        }
+        lastDeliveredEvents[key] = now
+        if lastDeliveredEvents.count > 200 {
+            lastDeliveredEvents = lastDeliveredEvents.filter { now.timeIntervalSince($0.value) < 1 }
+        }
+        return false
     }
 
     private func activateIfBest(candidateId: UUID, rttMs: Double) {
@@ -868,11 +1050,14 @@ public final class MacClientTransport: ObservableObject {
             activate(candidateId: candidateId, rttMs: rttMs)
             return
         }
-        guard let activeRtt = candidateLatencies[active.kind] else { return }
-        // Cambiar solo si el candidato es claramente mejor (25% menos latencia).
-        if rttMs < activeRtt * 0.75 {
-            activate(candidateId: candidateId, rttMs: rttMs)
-        }
+        // Transporte TCP «pegajoso»: una vez activo WiFi o USB no se cambia al
+        // otro por una mejor latencia momentánea. El iPhone retransmite cada
+        // evento por TODAS las vías, y un salto de activo entre la llegada por
+        // una vía y por la otra entregaba el mismo evento dos veces (tecla
+        // Borrar o clic repetidos). Solo se cambia si el activo desaparece
+        // (removeCandidate elige el siguiente) o si el activo era BLE.
+        _ = active
+        return
     }
 
     private func activate(candidateId: UUID, rttMs: Double) {
@@ -965,6 +1150,9 @@ public final class MacClientTransport: ObservableObject {
         bleCentral?.stop()
         bleCentral = nil
         bleCandidateId = nil
+        // La lista visible era de la instancia descartada: se repuebla al
+        // volver a escanear (mostrarla tal cual llevaba a «Conectar» sin efecto).
+        discoveredBleDevices = []
         usbmuxTunnel?.close()
         usbmuxTunnel = nil
         usbmuxCandidateId = nil
@@ -1175,9 +1363,18 @@ public final class MacBleCentral: NSObject, CBCentralManagerDelegate, CBPeripher
     public var onChunkReceived: (@Sendable (Data) -> Void)?
     public var onReady: (@Sendable () -> Void)?
     public var onDisconnected: (@Sendable () -> Void)?
+    /// Se llama con cada teléfono detectado al escanear (id, nombre, RSSI).
+    public var onDiscovered: (@Sendable (UUID, String, Int) -> Void)?
+    /// Se llama cuando cambie el estado del Bluetooth de este Mac.
+    public var onStateChange: (@Sendable (CBManagerState) -> Void)?
+
+    /// Si está fijado, solo se conecta a ese teléfono (el seleccionado en
+    /// Configuración). El identificador es el de este Mac, por eso se guarda aquí.
+    public var selectedPeripheralID: UUID?
 
     private var manager: CBCentralManager?
     private var peripheral: CBPeripheral?
+    private var discoveredPeripherals: [UUID: CBPeripheral] = [:]
     private var rxCharacteristic: CBCharacteristic?
     private let lock = NSLock()
     private var wantScan = false
@@ -1280,13 +1477,74 @@ public final class MacBleCentral: NSObject, CBCentralManagerDelegate, CBPeripher
     }
 
     public func centralManagerDidUpdateState(_ central: CBCentralManager) {
+        onStateChange?(central.state)
         lock.lock(); let scanning = wantScan; lock.unlock()
         if central.state == .poweredOn && scanning { scan() }
     }
 
+    /// Conecta al teléfono con ese identificador (el elegido en Configuración),
+    /// cortando antes la conexión con cualquier otro teléfono.
+    public func connect(to identifier: UUID) {
+        lock.lock()
+        selectedPeripheralID = identifier
+        let current = peripheral
+        let target = discoveredPeripherals[identifier]
+        let mgr = manager
+        lock.unlock()
+
+        guard let mgr else {
+            // Sin CBCentralManager todavía: crearlo (pide permiso si falta) y
+            // escanear; al descubrir el teléfono seleccionado se conecta solo.
+            startScanning()
+            return
+        }
+        guard let target else {
+            // Este teléfono aún no lo ha descubierto ESTA instancia (p. ej.
+            // la lista visible venía de un central anterior ya descartado):
+            // escanear hasta encontrarlo en vez de volver en silencio.
+            lock.lock(); wantScan = true; lock.unlock()
+            if mgr.state == .poweredOn { scan() }
+            return
+        }
+        if let current, current.identifier == identifier {
+            if current.state == .connecting {
+                // Conexión atascada: cancelar y reintentar (didDisconnect
+                // vuelve a llamar a connect(to:) para el seleccionado).
+                mgr.cancelPeripheralConnection(current)
+            }
+            return
+        }
+        if let current, current.state != .disconnected {
+            mgr.cancelPeripheralConnection(current)
+        }
+        lock.lock()
+        peripheral = target
+        rxCharacteristic = nil
+        ready = false
+        lock.unlock()
+        mgr.stopScan()
+        target.delegate = self
+        mgr.connect(target, options: nil)
+    }
+
     public func centralManager(_ central: CBCentralManager, didDiscover peripheral: CBPeripheral, advertisementData: [String: Any], rssi RSSI: NSNumber) {
         lock.lock()
-        guard self.peripheral == nil else { lock.unlock(); return }
+        discoveredPeripherals[peripheral.identifier] = peripheral
+        let currentID = self.peripheral?.identifier
+        let selected = selectedPeripheralID
+        lock.unlock()
+        let advName = advertisementData[CBAdvertisementDataLocalNameKey] as? String
+        onDiscovered?(peripheral.identifier, advName ?? peripheral.name ?? "Sensores iPhone", RSSI.intValue)
+        // Con teléfono seleccionado solo se conecta a él; sin selección se
+        // conecta al primero detectado (como hasta ahora).
+        let shouldConnect: Bool
+        if let selected {
+            shouldConnect = peripheral.identifier == selected && currentID != selected
+        } else {
+            shouldConnect = currentID == nil
+        }
+        guard shouldConnect else { return }
+        lock.lock()
         self.peripheral = peripheral
         lock.unlock()
         central.stopScan()
@@ -1300,25 +1558,43 @@ public final class MacBleCentral: NSObject, CBCentralManagerDelegate, CBPeripher
 
     public func centralManager(_ central: CBCentralManager, didFailToConnect peripheral: CBPeripheral, error: Error?) {
         lock.lock()
-        self.peripheral = nil
+        let isCurrent = self.peripheral?.identifier == peripheral.identifier
+        if isCurrent { self.peripheral = nil }
         let scanning = wantScan
         lock.unlock()
-        if scanning { scan() }
+        if isCurrent, scanning { scan() }
     }
 
     public func centralManager(_ central: CBCentralManager, didDisconnectPeripheral peripheral: CBPeripheral, error: Error?) {
         lock.lock()
-        self.peripheral = nil
-        rxCharacteristic = nil
-        ready = false
+        // Solo limpiar el estado si el que se desconecta es el teléfono
+        // actual. Al cambiar de teléfono cancelamos el anterior DESPUÉS de
+        // fijar el nuevo como actual: sin esta guarda, el didDisconnect del
+        // viejo borraba la conexión nueva y el botón Conectar parecía no
+        // hacer nada (parpadeo y vuelta a escanear).
+        let isCurrent = self.peripheral?.identifier == peripheral.identifier
+        if isCurrent {
+            self.peripheral = nil
+            rxCharacteristic = nil
+            ready = false
+        }
         let scanning = wantScan
+        let selected = selectedPeripheralID
         lock.unlock()
+        guard isCurrent else { return }
         sendQueue.async { [weak self] in
             self?.pendingData.removeAll()
             self?.pendingOffset = 0
         }
         onDisconnected?()
-        if scanning { scan() }
+        if scanning {
+            scan()
+            // Si el usuario había pedido este teléfono concreto, reintentar
+            // la conexión en vez de quedarse solo escaneando.
+            if selected == peripheral.identifier {
+                connect(to: peripheral.identifier)
+            }
+        }
     }
 
     public func peripheral(_ peripheral: CBPeripheral, didDiscoverServices error: Error?) {

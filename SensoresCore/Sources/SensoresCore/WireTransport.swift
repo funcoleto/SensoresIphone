@@ -25,6 +25,8 @@ public enum WireMessage: Codable, @unchecked Sendable {
     case setZoom(Double)
     case capturedPhoto(Data)
     case keyPress(keyCode: UInt16, modifiers: [String])
+    /// Pulsación/soltado real de un modificador (flagsChanged en el Mac).
+    case modifierPress(modifier: String, pressed: Bool)
 }
 
 private enum WireFraming {

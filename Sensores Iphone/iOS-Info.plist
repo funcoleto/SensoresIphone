@@ -14,5 +14,9 @@
 	<string>Se necesita acceso a la cámara para enviar vídeo en directo al Mac.</string>
 	<key>NSMicrophoneUsageDescription</key>
 	<string>Se necesita acceso al micrófono para enviar audio al Mac.</string>
+	<key>NSLocationWhenInUseUsageDescription</key>
+	<string>Se necesita ubicación para enviar coordenadas GPS al Mac.</string>
+	<key>NSMotionUsageDescription</key>
+	<string>Se necesita acceso a los sensores de movimiento para enviar datos de orientación y movimiento al Mac.</string>
 </dict>
 </plist>

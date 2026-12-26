@@ -4,8 +4,36 @@ Suite de dos aplicaciones (iOS y macOS) que convierten un iPhone en un periféri
 
 ---
 
+## Descargas (binarios incluidos)
+
+Binarios listos para usar, incluidos en el repositorio en la carpeta [`Binarios/`](Binarios/) (compilados el 26-12-2026, con todas las funcionalidades y correcciones actuales: pantalla inicial de permisos en ambas apps, dictado por doble Ctrl, gestos del trackpad, Configuración Bluetooth en el Mac y conexión sin eventos duplicados):
+
+| Plataforma | Archivo | Tamaño | Contenido |
+|---|---|---|---|
+| macOS | [Sensores Iphone Mac.zip](Binarios/Sensores%20Iphone%20Mac.zip) | ~1,3 MB | `Sensores Iphone Mac.app` |
+| iOS | [Sensores Iphone.ipa.zip](Binarios/Sensores%20Iphone.ipa.zip) | ~1,3 MB | `Sensores Iphone.ipa` (dentro del zip) |
+
+### Instalación
+
+**macOS**
+
+1. Descarga `Sensores Iphone Mac.zip`, descomprímelo y mueve `Sensores Iphone Mac.app` a `/Applications`.
+2. Es una app sin firma de desarrollador: la primera vez ábrela con clic derecho → **Abrir** (o ejecuta `xattr -dr com.apple.quarantine "Sensores Iphone Mac.app"` en Terminal) para que Gatekeeper la deje pasar.
+3. Al primer arranque verás la **pantalla inicial de permisos**: concede al menos Accesibilidad y Bluetooth para continuar.
+
+**iOS**
+
+1. Descarga `Sensores Iphone.ipa.zip` y descomprímelo para obtener `Sensores Iphone.ipa`.
+2. Instala el `.ipa` en el iPhone con una herramienta de *sideloading* (AltStore, Sideloadly, etc.) o desde Xcode firmando con tu propio Apple ID/certificado.
+3. Al primer arranque verás la **pantalla inicial de permisos**: concede al menos Cámara, Micrófono y Bluetooth para continuar.
+
+> Si prefieres compilar desde el código fuente, abre `Sensores Iphone/Sensores Iphone.xcodeproj` en Xcode y ejecuta el scheme `Sensores Iphone` (iOS) o `Sensores Iphone Mac` (macOS).
+
+---
+
 ## Estructura del proyecto
 
+- **`Binarios/`**: Binarios compilados listos para descargar e instalar (`.app` de macOS en zip e `.ipa` de iOS en zip). Ver [Descargas](#descargas-binarios-incluidos).
 - **`SensoresCore/`**: Paquete Swift local compartido entre ambos targets. Incluye los modelos de datos (`SensorSample`, `SensorValue`, `CameraLensInfo`, `WireMessage`) y el transporte TCP/Bonjour (`PhoneServerTransport`, `MacClientTransport`).
 - **`Sensores Iphone/Sensores Iphone/`**: App iOS (`ContentView.swift`, `PeripheralServices.swift`, `SensorService.swift`, `Sensores_IphoneApp.swift`).
 - **`Sensores Iphone/Sensores Iphone Mac/`**: App macOS (`ContentView.swift`, `Sensores_Iphone_MacApp.swift`, `Sensores_Iphone_Mac.entitlements`).
